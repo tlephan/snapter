@@ -154,7 +154,7 @@ There is no database: the folders are the list, and their names sort by time. A 
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts, dates. They run in Node without a page.
 - **By hand**: the overlay on several monitors, the clipboard in other programs, the tray, and `snapter-cli` with the app running and not running.
 
-GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag.
+GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
 ## Extending
 
