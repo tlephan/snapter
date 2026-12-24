@@ -1,9 +1,9 @@
-# Tests the app and builds its Windows installer.
+# Tests the app and builds its Windows installer, at the same time.
 #
 # - Run it by hand: Actions → Build → Run workflow. The installer is attached to the run.
 # - Push a version tag (git tag v0.1.0 && git push origin v0.1.0): the same build, then a draft
 #   release with the installer and that version's CHANGELOG section. Check it and publish it on
-#   the Releases page.
+#   the Releases page. There is no draft if a check fails.
 name: Build
 
 on:
@@ -15,6 +15,11 @@ permissions:
   contents: read
 
 jobs:
+  # The same as for every push to main, and from the caches that those keep.
+  checks:
+    name: Checks
+    uses: ./.github/workflows/ci.yml
+
   build:
     name: Windows x64
     runs-on: windows-latest
@@ -41,22 +46,25 @@ jobs:
 
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
 
       - run: npm ci
+
+      # Not from GitHub itself, so it is pinned: a tag can be moved to other code.
+      # A tag can use the cache of main, but not one of another tag. So only a run by hand on main
+      # keeps one; GitHub deletes it when it wasn't used for 7 days.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Build output is at the project root (.cargo/config.toml), not in src-tauri/.
+          workspaces: src-tauri -> ../target
+          shared-key: release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # The installer gets the versions in Cargo.lock. If it was left behind, this fails instead of
       # taking whatever is newest.
       - name: Get the Rust dependencies
         run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
-
-      - name: Test
-        run: |
-          npm test
-          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
-          npm run test:rust
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       # Typecheck, Vite build, release build and installer, then scripts/rename-installer.mjs.
       - name: Build the installer
@@ -71,7 +79,7 @@ jobs:
   release:
     name: Draft release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [checks, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
