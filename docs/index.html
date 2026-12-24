@@ -143,6 +143,7 @@ details p { padding-bottom: 20px; max-width: 66ch; color: var(--soft); }
 .get { background: var(--gold); color: var(--gold-ink); }
 .get .wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px 48px; align-items: center; }
 .get p { margin-top: 12px; max-width: 56ch; font-size: 19px; }
+.get p a { color: inherit; }
 .get .btn { min-height: 60px; background: #2f1c86; color: #fff; font-size: 19px; }
 .get .btn:hover { background: #3f27ab; }
 .get :focus-visible { outline-color: #2f1c86 !important; }
@@ -348,13 +349,13 @@ footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; g
 
 <section class="get band" id="download">
   <div class="wrap">
-    <div><h2>Download Snapter</h2><p>Free, under the MIT license. For Windows 10 and 11 (64-bit). To update, install the new version over the old one. Your captures stay where they are.</p></div>
+    <div><h2>Download Snapter</h2><p>Free, under the MIT license. For Windows 10 and 11 (64-bit). To update, install the new version over the old one. Your captures stay where they are.</p><p>The source code is on GitHub: <a href="https://github.com/tlephan/snapter">github.com/tlephan/snapter</a></p></div>
     <a class="btn" href="snapter_x64-setup.exe" download>Download latest</a>
   </div>
 </section>
 </main>
 
-<footer><div class="wrap"><span>Copyright © 2026 Thanh LePhan</span><span>The names and numbers in the pictures are made up.</span></div></footer>
+<footer><div class="wrap"><span>Copyright © 2026 Thanh LePhan</span><span><a href="https://github.com/tlephan/snapter">github.com/tlephan/snapter</a></span><span>The names and numbers in the pictures are made up.</span></div></footer>
 
 <script>
 {
