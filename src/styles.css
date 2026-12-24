@@ -743,12 +743,60 @@ input[type="range"] {
   transform: rotate(180deg);
 }
 
-/* "All captures": the same row, over the work area */
+/* "Left side": a column beside the picture, and only the bar at the bottom */
+#app.captures-left {
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / auto minmax(0, 1fr);
+}
+.captures-left .toolbar {
+  grid-column: 1 / -1;
+}
+.captures-left .work {
+  grid-area: 2 / 2;
+}
+.captures-left .strip {
+  border-top: 0;
+}
+.captures-left .strip:not(.expanded) {
+  display: contents;
+}
+.captures-left .strip-bar {
+  grid-area: 3 / 1 / auto / -1;
+  padding-bottom: 3px;
+  border-top: 1px solid var(--border);
+}
+.captures-left .strip:not(.expanded) .shots {
+  grid-area: 2 / 1;
+  flex-direction: column;
+  width: 144px;
+  padding: 8px 4px 8px 10px;
+  border-right: 1px solid var(--border);
+  overflow: hidden auto;
+  scrollbar-gutter: stable;
+}
+.captures-left .strip:not(.expanded) .shot {
+  width: auto;
+}
+.captures-left .strip:not(.expanded) .shot-open img {
+  height: 74px;
+}
+.captures-left #btn-row .icon {
+  transform: rotate(90deg);
+}
+.captures-left #btn-row[aria-expanded="false"] .icon {
+  transform: rotate(-90deg);
+}
+
+/* "All captures": the same ones, over the work area */
 .strip.expanded {
   position: absolute;
   inset: var(--toolbar) 0 0;
   z-index: 10;
   background: var(--surface);
+}
+/* its button stays where it was clicked */
+.captures-left .strip.expanded {
+  flex-direction: column-reverse;
 }
 .strip.expanded .shots {
   display: grid;
@@ -824,7 +872,7 @@ input[type="range"] {
 
 .dialog {
   flex-direction: column;
-  width: min(460px, calc(100vw - 32px));
+  width: min(640px, calc(100vw - 32px));
   max-height: min(720px, calc(100vh - 48px));
   padding: 0;
   overflow: hidden;
@@ -931,7 +979,8 @@ input[type="range"] {
   transform: translateX(-50%);
   pointer-events: none;
 }
-body:has(.strip.collapsed) .toasts {
+body:has(.strip.collapsed) .toasts,
+.captures-left ~ .toasts {
   bottom: 44px;
 }
 .toast {

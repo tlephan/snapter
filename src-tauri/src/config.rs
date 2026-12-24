@@ -33,8 +33,10 @@ pub struct Settings {
     pub auto_copy: bool,
     /// Draw the mouse pointer on captures.
     pub include_pointer: bool,
-    /// Show the row of captures along the bottom of the window.
+    /// Show the captures beside the open one: along the bottom of the window, or on its left.
     pub show_captures: bool,
+    /// "bottom" | "left"
+    pub captures_position: String,
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
     /// Give captures to AI agents that ask through `snapter-cli`. Off until the user wants it:
@@ -53,6 +55,7 @@ impl Default for Settings {
             auto_copy: true,
             include_pointer: false,
             show_captures: true,
+            captures_position: "bottom".into(),
             // The shortcuts work only while the app runs.
             close_to_tray: true,
             launch_at_startup: false,
@@ -65,6 +68,9 @@ impl Settings {
     pub fn sanitized(mut self) -> Self {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
+        }
+        if !matches!(self.captures_position.as_str(), "bottom" | "left") {
+            self.captures_position = "bottom".into();
         }
         let mut used = Vec::new();
         for (shortcut, default) in [
@@ -189,6 +195,7 @@ mod tests {
         assert_eq!(c.settings.theme, "dark");
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
+        assert_eq!(c.settings.captures_position, "bottom");
         assert!(!c.settings.agent_access, "the user has to turn it on");
         assert!(c.window.is_none() && c.last_area.is_none() && c.tools.is_null());
     }
@@ -197,6 +204,7 @@ mod tests {
     fn sanitizes_bad_values() {
         let s = Settings {
             theme: "neon".into(),
+            captures_position: "top".into(),
             capture_shortcut: "KeyB".into(),
             screen_shortcut: String::new(),
             open_editor: false,
@@ -205,6 +213,7 @@ mod tests {
         }
         .sanitized();
         assert_eq!(s.theme, "system");
+        assert_eq!(s.captures_position, "bottom");
         assert_eq!(s.capture_shortcut, "PrintScreen", "no modifier");
         assert_eq!(s.screen_shortcut, "", "off stays off");
         assert!(s.auto_copy, "a capture must go somewhere");
@@ -260,6 +269,17 @@ mod tests {
                 ..Default::default()
             };
             assert_eq!(settings.sanitized().theme, theme);
+        }
+    }
+
+    #[test]
+    fn the_known_positions_of_the_captures_stay() {
+        for position in ["bottom", "left"] {
+            let settings = Settings {
+                captures_position: position.into(),
+                ..Default::default()
+            };
+            assert_eq!(settings.sanitized().captures_position, position);
         }
     }
 

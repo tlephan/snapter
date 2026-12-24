@@ -67,7 +67,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `history.ts` | Undo and redo: a list of documents that share what didn't change. Quick changes of the same kind (dragging a slider) are one step. |
 | `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
 | `view.ts` | Zoom and position of the picture. |
-| `filmstrip.ts` | The captures along the bottom, which can be hidden (`showCaptures` in the settings), and *All captures*. Loads 60 at a time. |
+| `filmstrip.ts` | The captures along the bottom or on the left (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 

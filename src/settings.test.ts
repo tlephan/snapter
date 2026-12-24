@@ -17,6 +17,7 @@ const settings: Settings = {
   autoCopy: true,
   includePointer: false,
   showCaptures: true,
+  capturesPosition: "bottom",
   closeToTray: true,
   launchAtStartup: false,
   agentAccess: false,
@@ -103,6 +104,16 @@ describe("the dialog", () => {
     expect(save.mock.calls[1]![0]).toMatchObject({ theme: "dark" });
     expect(save.mock.calls[2]![0]).toMatchObject({ captureShortcut: "" });
     expect(applied).toHaveBeenCalledTimes(3);
+  });
+
+  it("puts the captures elsewhere, and shows them there", async () => {
+    make({ showCaptures: false });
+    const chosen = () => byId("captures-position").querySelector<HTMLElement>('[aria-pressed="true"]')!.dataset.value;
+    expect(chosen()).toBe("bottom");
+    byId("captures-position").querySelector<HTMLElement>('[data-value="left"]')!.click();
+    await settle();
+    expect(save.mock.calls[0]![0]).toMatchObject({ capturesPosition: "left", showCaptures: true });
+    expect(chosen()).toBe("left");
   });
 
   it("goes back to what is saved when that fails", async () => {

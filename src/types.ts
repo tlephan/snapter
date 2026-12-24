@@ -23,6 +23,7 @@ export interface Settings {
   autoCopy: boolean;
   includePointer: boolean;
   showCaptures: boolean;
+  capturesPosition: "bottom" | "left";
   closeToTray: boolean;
   launchAtStartup: boolean;
   agentAccess: boolean;

@@ -1,4 +1,5 @@
-// The captures along the bottom, newest first. "All captures" shows them over the whole window.
+// The captures along the bottom or on the left, newest first. "All captures" shows them over the
+// whole window.
 
 import { previewUrl } from "./api";
 import { icon } from "./icons";
@@ -10,6 +11,8 @@ export interface FilmstripEvents {
   onDelete: (id: string) => void;
   /** Loads the captures from before `id`. */
   loadMore: (id: string) => Promise<CaptureInfo[]>;
+  /** Whether they are below each other, so that the up and down keys go along them, too. */
+  isColumn: () => boolean;
 }
 
 export class Filmstrip {
@@ -33,7 +36,7 @@ export class Filmstrip {
     });
     host.addEventListener("keydown", (e) => this.onKey(e));
     host.addEventListener("scroll", () => void this.loadIfNearEnd(), { passive: true });
-    // An ordinary mouse wheel scrolls the row sideways.
+    // An ordinary mouse wheel scrolls the row sideways. A column scrolls by itself.
     host.addEventListener(
       "wheel",
       (e) => {
@@ -103,7 +106,7 @@ export class Filmstrip {
     this.elements.get(id)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  /** To call when the row is shown again: nothing scrolls while it is hidden. */
+  /** To call when they are shown again, or elsewhere: nothing scrolls while they are hidden. */
   onShown(): void {
     this.select(this.current);
     void this.loadIfNearEnd();
@@ -163,8 +166,10 @@ export class Filmstrip {
       this.events.onDelete(shot.dataset.id!);
       return;
     }
-    const next =
-      e.key === "ArrowRight" ? shot.nextElementSibling : e.key === "ArrowLeft" ? shot.previousElementSibling : null;
+    const column = this.events.isColumn();
+    const onward = e.key === "ArrowRight" || (column && e.key === "ArrowDown");
+    const back = e.key === "ArrowLeft" || (column && e.key === "ArrowUp");
+    const next = onward ? shot.nextElementSibling : back ? shot.previousElementSibling : null;
     if (!next) return;
     e.preventDefault();
     e.stopPropagation();

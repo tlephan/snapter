@@ -32,7 +32,7 @@ Built with **Rust + Tauri 2**. Capturing, picking an area, the clipboard and the
 
   Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. `Ctrl+A` selects everything you drew, to move, recolor, duplicate or delete it together.
 - **Nothing is final.** The capture itself is never changed: arrows can be moved, text rewritten and a crop undone, also weeks later.
-- **Your captures stay at hand** in a row along the bottom, and all together under *All captures*. The arrow next to it hides the row when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin.
+- **Your captures stay at hand** in a row along the bottom, and all together under *All captures*. If you prefer them in a column beside the picture, choose *Settings → All captures panel → Left side*. The arrow next to *All captures* hides them when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin.
 - **Copy or save the result.** `Ctrl+C` copies the picture with everything on it; `Ctrl+S` saves it as PNG or JPEG.
 - **Other pictures too.** Paste one (`Ctrl+V`), open a file (`Ctrl+O`) or drop it on the window.
 - **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.

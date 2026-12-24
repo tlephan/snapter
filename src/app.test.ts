@@ -33,6 +33,7 @@ const settings: Settings = {
   autoCopy: true,
   includePointer: false,
   showCaptures: true,
+  capturesPosition: "bottom",
   closeToTray: true,
   launchAtStartup: false,
   agentAccess: false,
@@ -680,6 +681,66 @@ describe("the toolbar and the menus", () => {
     expect(called("save_settings")[0]!.args).toMatchObject({ settings: { showCaptures: false } });
     await click("btn-row");
     expect(byId("btn-row").title).toBe("Hide the row of captures");
+  });
+
+  it("hide and show the captures on the left, too", async () => {
+    await start({ settings: { capturesPosition: "left", showCaptures: false } });
+    const state = () => ({
+      left: byId("app").classList.contains("captures-left"),
+      shown: !byId("strip").classList.contains("collapsed"),
+      expanded: byId("btn-row").getAttribute("aria-expanded"),
+      title: byId("btn-row").title,
+    });
+    expect(state()).toEqual({ left: true, shown: false, expanded: "false", title: "Show the captures on the left" });
+    await click("btn-row");
+    expect(state()).toEqual({ left: true, shown: true, expanded: "true", title: "Hide the captures on the left" });
+    expect(called("save_settings")[0]!.args).toMatchObject({ settings: { capturesPosition: "left", showCaptures: true } });
+  });
+
+  it("move the captures as soon as the settings say so", async () => {
+    on("save_settings", ({ settings }) => ({ settings, unavailableShortcuts: [], printScreenTaken: false }));
+    await start({ settings: { showCaptures: false } });
+    const scroll = vi.spyOn(document.querySelector(".shot.current")!, "scrollIntoView");
+    const choose = async (group: string, value: string) => {
+      byId(group).querySelector<HTMLElement>(`[data-value="${value}"]`)!.click();
+      await settle();
+    };
+    const state = () => [byId("app").classList.contains("captures-left"), byId("strip").classList.contains("collapsed")];
+    expect(state()).toEqual([false, true]);
+    await choose("captures-position", "bottom");
+    expect(state(), "chosen again, they are shown").toEqual([false, false]);
+    await choose("captures-position", "left");
+    expect(state()).toEqual([true, false]);
+    expect(byId("btn-row").getAttribute("aria-label")).toBe("Captures on the left");
+    expect(scroll).toHaveBeenCalledTimes(2);
+    await choose("theme", "dark");
+    expect(scroll, "another setting leaves them where they are scrolled to").toHaveBeenCalledTimes(2);
+    await choose("captures-position", "bottom");
+    expect(state()).toEqual([false, false]);
+  });
+
+  it("go up and down the captures on the left, but not when all are shown", async () => {
+    await start({ settings: { capturesPosition: "left" } });
+    const shot = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-open`)!;
+    const focused = () => document.activeElement?.closest<HTMLElement>(".shot")?.dataset.id;
+    shot("c3").focus();
+    await key({ key: "ArrowDown" }, shot("c3"));
+    expect(focused()).toBe("c2");
+    await click("btn-all");
+    await key({ key: "ArrowDown" }, shot("c2"));
+    expect(focused()).toBe("c2");
+  });
+
+  it("keep the open capture in view when all are shown, and after that", async () => {
+    await start({ settings: { capturesPosition: "left" } });
+    const scroll = vi.spyOn(document.querySelector(".shot.current")!, "scrollIntoView");
+    await click("btn-all");
+    expect(scroll).toHaveBeenCalledTimes(1);
+    await click("btn-all");
+    expect(scroll).toHaveBeenCalledTimes(2);
+    await key({ key: "r" });
+    expect(tool()).toBe("rect");
+    expect(scroll, "picking a tool leaves the column where it is").toHaveBeenCalledTimes(2);
   });
 });
 

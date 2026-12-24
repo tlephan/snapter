@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Captures on the left:** choose *Settings → All captures panel → Left side* to have your captures in a column beside the picture. The size and the zoom stay in a slim bar at the bottom. The arrow next to *All captures* hides the column and shows it again.
+- The Settings window is wider.
+
 ## 0.6.0 - 2026-12-24
 
 - **The app is now called Snapter.** Until now it was Snaparrow. Your captures and settings move from `.snaparrow` to `.snapter` in your user folder the first time it starts. Quit Snaparrow from its tray icon before that. Snapter installs beside it, so uninstall Snaparrow afterwards.

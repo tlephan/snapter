@@ -47,6 +47,10 @@ export class SettingsDialog {
       if (key) void this.save({ [key]: input.checked });
     });
     onChoice(byId("theme"), (theme) => void this.save({ theme: theme as Settings["theme"] }));
+    onChoice(byId("captures-position"), (position) => {
+      // Shown as well, if they were hidden: otherwise choosing would seem to do nothing.
+      void this.save({ capturesPosition: position as Settings["capturesPosition"], showCaptures: true });
+    });
     for (const field of this.dialog.querySelectorAll<HTMLElement>(".shortcut-field")) {
       const setting = field.dataset.setting as ShortcutSetting;
       field.querySelector(".shortcut-key")!.addEventListener("click", (e) => {
@@ -87,6 +91,7 @@ export class SettingsDialog {
     byId<HTMLInputElement>("settings").querySelector<HTMLInputElement>('[data-setting="autoCopy"]')!.disabled =
       !settings.openEditor;
     setChoice(byId("theme"), settings.theme);
+    setChoice(byId("captures-position"), settings.capturesPosition);
     for (const field of this.dialog.querySelectorAll<HTMLElement>(".shortcut-field")) {
       const shortcut = settings[field.dataset.setting as ShortcutSetting];
       field.querySelector(".shortcut-key")!.textContent = shortcutLabel(shortcut);

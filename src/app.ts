@@ -111,6 +111,7 @@ export class App {
       },
       onDelete: (id) => void this.deleteCapture(id),
       loadMore: (id) => api.listCaptures(id),
+      isColumn: () => this.settings.capturesPosition === "left" && !byId("strip").classList.contains("expanded"),
     });
     this.strip.fill(data.captures, data.pageSize);
     this.dialog = new SettingsDialog(data.settings, data, (settings, problems) => this.onSettings(settings, problems));
@@ -120,7 +121,7 @@ export class App {
     this.buildPanel();
     this.wire();
     this.showShortcuts(data);
-    this.showRow(data.settings.showCaptures);
+    this.showCaptures(data.settings.showCaptures);
     this.showState();
     ready();
     // Unless a capture came in while starting, continue with the last one.
@@ -512,7 +513,7 @@ export class App {
     click("btn-all", () => this.expandStrip(!byId("strip").classList.contains("expanded")));
     click("btn-row", () => {
       const showCaptures = byId("strip").classList.contains("collapsed");
-      this.showRow(showCaptures);
+      this.showCaptures(showCaptures);
       void this.dialog.save({ showCaptures });
     });
 
@@ -649,10 +650,15 @@ export class App {
   /* ---------------------------------------------------------------- showing */
 
   private onSettings(settings: Settings, problems: ShortcutProblems): void {
+    const before = this.settings;
     this.settings = settings;
     this.applyTheme();
     this.editor.readTheme();
     this.showShortcuts(problems);
+    // Only then: it scrolls to the open capture.
+    if (settings.capturesPosition !== before.capturesPosition || settings.showCaptures !== before.showCaptures) {
+      this.showCaptures(settings.showCaptures);
+    }
   }
 
   private applyTheme(): void {
@@ -677,18 +683,26 @@ export class App {
   }
 
   private expandStrip(expanded: boolean): void {
+    if (expanded === byId("strip").classList.contains("expanded")) return;
     if (expanded) this.editor.endTyping();
     byId("strip").classList.toggle("expanded", expanded);
     byId("btn-all").setAttribute("aria-expanded", String(expanded));
-    if (expanded) void this.strip.loadIfNearEnd();
+    // Both ways: where the one is scrolled to is somewhere else in the other.
+    this.strip.onShown();
   }
 
-  /** Shows the row of captures, or only the bar above it, which leaves more room for the picture. */
-  private showRow(shown: boolean): void {
+  /**
+   * Shows the captures where the user wants them, along the bottom or on the left. Hidden, they
+   * leave more room for the picture. The bar with the zoom is at the bottom in any case.
+   */
+  private showCaptures(shown: boolean): void {
+    const left = this.settings.capturesPosition === "left";
+    byId("app").classList.toggle("captures-left", left);
     byId("strip").classList.toggle("collapsed", !shown);
     const button = byId("btn-row");
     button.setAttribute("aria-expanded", String(shown));
-    button.title = shown ? "Hide the row of captures" : "Show the row of captures";
+    button.setAttribute("aria-label", left ? "Captures on the left" : "Row of captures");
+    button.title = `${shown ? "Hide" : "Show"} the ${left ? "captures on the left" : "row of captures"}`;
     if (shown) this.strip.onShown();
   }
 

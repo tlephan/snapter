@@ -13,7 +13,12 @@ let host: HTMLElement;
 let strip: Filmstrip;
 /** Sizes of the row. happy-dom has no layout. */
 let size: Record<"clientWidth" | "clientHeight" | "scrollWidth" | "scrollHeight", number>;
-const events = { onOpen: vi.fn(), onDelete: vi.fn(), loadMore: vi.fn<(id: string) => Promise<CaptureInfo[]>>() };
+const events = {
+  onOpen: vi.fn(),
+  onDelete: vi.fn(),
+  loadMore: vi.fn<(id: string) => Promise<CaptureInfo[]>>(),
+  isColumn: vi.fn<() => boolean>(),
+};
 const shots = () => [...host.children].map((el) => (el as HTMLElement).dataset.id);
 const shot = (id: string) => host.querySelector<HTMLElement>(`[data-id="${id}"]`)!;
 const image = (id: string) => shot(id).querySelector("img")!;
@@ -26,6 +31,7 @@ const send = (target: Element, type: string, init: object = {}) => {
 beforeEach(() => {
   for (const f of Object.values(events)) f.mockReset();
   events.loadMore.mockResolvedValue([]);
+  events.isColumn.mockReturnValue(false);
   document.body.innerHTML = "<div></div>";
   host = document.body.firstElementChild as HTMLElement;
   size = { clientWidth: 500, clientHeight: 100, scrollWidth: 5000, scrollHeight: 100 };
@@ -122,6 +128,18 @@ it("goes along the row with the arrow keys, and deletes with Delete", () => {
   shot("c1").querySelector<HTMLElement>(".shot-open")!.focus();
   press("Delete");
   expect(events.onDelete).toHaveBeenLastCalledWith("c1");
+});
+
+it("goes along a column with the up and down keys, too", () => {
+  strip.fill(all(), 60);
+  const press = (key: string) => {
+    send(document.activeElement!, "keydown", { key });
+    return document.activeElement?.closest<HTMLElement>(".shot")?.dataset.id;
+  };
+  shot("c5").querySelector<HTMLElement>(".shot-open")!.focus();
+  expect(press("ArrowDown"), "a row").toBe("c5");
+  events.isColumn.mockReturnValue(true);
+  expect(["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].map(press)).toEqual(["c4", "c3", "c4", "c5"]);
 });
 
 it("scrolls sideways with the wheel, unless it has several rows", () => {
