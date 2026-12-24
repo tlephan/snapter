@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on this repository.
 
-Snapter (called Shotboard in 0.1.0, then Snaparrow) is a 100% local screenshot app with a simple editor, for Windows. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
+Snapter (called Shotboard in 0.1.0, then Snaparrow) is a 100% local screenshot app with a simple editor and video recording, for Windows. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
 
 ## Commands
 
@@ -31,7 +31,7 @@ Before you report a change as finished:
 1. `npm run typecheck`, `npm run build` and `npm test` pass.
 2. `npm run test:rust` passes with **zero compiler warnings**, and so do `cargo clippy --all-targets -- -D warnings` and `cargo fmt -- --check`.
 3. New Rust logic has unit tests next to it. New UI logic goes in pure functions with a `src/<module>.test.ts` (Vitest runs in Node without a page). What needs the page is tested through `src/test-page.ts`.
-4. Changes to the overlay, the clipboard, the shortcuts or `snapter-cli` were tried in the running app: unit tests don't cover Windows' side.
+4. Changes to the overlay, recording, the clipboard, the shortcuts or `snapter-cli` were tried in the running app: unit tests don't cover Windows' side.
 5. If you changed the installer, bundling or the version, `npm run app:build` works.
 6. README.md and ARCHITECTURE.md still describe reality, and user-visible changes have a line under `## Unreleased` in CHANGELOG.md.
 
@@ -43,21 +43,24 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - **A running test instance takes over Print Screen and the clipboard.** Turn off its shortcuts and *Copy it to the clipboard* in its scratch `config.json`, unless they are what you test. Then restore what was on the clipboard.
 - **Only one instance runs per app identifier,** whatever its `SNAPTER_HOME`: with the user's Snapter running, a test instance hands over to it and ends. Build one with its own identifier: `npx tauri build --debug --no-bundle --config '{"identifier":"com.tlephan.snapter.test"}'`. Set the same `SNAPTER_HOME` for `snapter-cli`, or it asks the user's own app.
 - **Captures show whatever is on the screen.** Test on a window of your own, and don't keep or share pictures of the user's desktop.
+- **A recording also has sound.** *Computer sound* is everything the computer plays, also from the user's other apps. Leave the microphone off, and delete test recordings when you are done.
 - **Don't run the installer or uninstaller on a developer machine without asking.**
 - Close test instances gracefully (`WM_CLOSE`, the tray's Quit) rather than killing them, so the exit path is exercised.
 
 ## Invariants: don't break these
 
 - **The key press comes first.** Nothing may delay the overlay, and the editor gets the pixels before anything is encoded or written. Don't move capture or picking into the page.
-- **`image.png` is written once**, and so are the pictures on a canvas (`picture-1.png` and so on). Edits live in `edits.json`. Don't bake them into the image. A picture's file stays when it is removed from the canvas: undo needs it.
+- **`image.png` is written once**, and so are the pictures on a canvas (`picture-1.png` and so on). Edits live in `edits.json`. Don't bake them into the image. A picture's file stays when it is removed from the canvas: undo needs it. A recorded video is written once, too; cuts are edits.
 - **Older `edits.json` files must open.** Unknown or broken items are left out, not fatal.
 - **No data loss.** Every edit goes through `Saver`. Quitting goes through `tray::request_quit`, which asks the page to save; writes in Rust are counted in `Writes`, so exiting waits for them. Files that get replaced use `paths::write_atomic`.
 - **The overlay must always be able to close.** It covers every screen: `Esc`, losing focus and a change of the screens all end it. Don't let it wait for anything else.
-- **Physical pixels** everywhere in `capture/`. The capture thread sets its own DPI awareness.
+- **A recording is never lost, and never a surprise.** Quitting and shutting down complete the file first. The microphone is off until the user turns it on. The bar, the frame and the countdown stay out of the picture, and the bar doesn't take the keyboard while it records.
+- **Physical pixels** everywhere in `capture/` and `record/`. Their threads set their own DPI awareness.
 - **What you see is what you get.** The editor, copies, saved files and previews all draw through `render.ts`.
 - **Blur removes information** from the copied and saved picture. It must stay below the other items, but above the pictures on a canvas, and be computed from the capture with those pictures on it, never be only a visual effect in the page. It replaces the pixels it hides: drawn on top, a blur of a see-through picture would leave it readable. `BlurCache` is for the screen only.
-- **Local only.** No network calls, telemetry, or remote fonts, scripts or images. Don't loosen the CSP or widen `capabilities/default.json`. Plugins are used from Rust only.
-- **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, or capture anything the user didn't pick. The app checks the setting for every request.
+- **Local only.** No network calls, telemetry, or remote fonts, scripts or images. Don't loosen the CSP or widen `capabilities/default.json`. The CSP names the app's own scheme for previews and recordings, and nothing else. Plugins are used from Rust only.
+- **Media Foundation is loaded at runtime** (`record/media.rs`). Don't link to `mfplat.dll` or `mfreadwrite.dll`: an N edition of Windows has neither, and the app wouldn't start.
+- **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, return or start a recording, or capture anything the user didn't pick. The app checks the setting for every request.
 - **`snapter-cli --help` is the interface.** Agents learn from it what they can do, so keep it complete, in plain ASCII, and the exit codes stable.
 - **Data from the earlier names comes along.** `paths::move_legacy_root` renames `.snaparrow` (or else `.shotboard`) to `.snapter` at startup, before anything opens a file there; until it can, the app uses the old folder. *Start with Windows* is turned on again if it was on. `SNAPARROW_HOME` and `SHOTBOARD_HOME` still work, and old `snaparrow*.log` and `shotboard*.log` files age out. Keep all of it.
 - **Ids from the page are checked** (`library::is_id`) before they become a path. The page never sends a file path.
@@ -73,7 +76,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - Structs shared with the UI use `#[serde(rename_all = "camelCase")]` and match `src/types.ts`.
 
 **TypeScript / UI**
-- Strict mode, no UI framework, no new runtime dependencies without a strong reason. The script bundle is about 24 KB gzipped; keep it small.
+- Strict mode, no UI framework, no new runtime dependencies without a strong reason. The script bundle is about 28 KB gzipped; keep it small.
 - Items and documents are never changed in place; undo relies on it.
 - Styling: use the CSS custom properties in `styles.css`, support light and dark, and respect `prefers-reduced-motion`.
 - UI text is plain, sentence case, and short.

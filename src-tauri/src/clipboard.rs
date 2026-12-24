@@ -1,6 +1,9 @@
 //! Puts an image on the clipboard, in the two formats that between them every program reads:
-//! `PNG` (browsers, Office, chat apps) and the classic bitmap `CF_DIB` (everything else).
+//! `PNG` (browsers, Office, chat apps) and the classic bitmap `CF_DIB` (everything else). A
+//! recording goes there as a file, like one copied in Explorer.
 
+use std::os::windows::ffi::OsStrExt;
+use std::path::Path;
 use std::time::Duration;
 
 use windows::core::w;
@@ -9,7 +12,7 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Ole::CF_DIB;
+use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, DROPEFFECT_COPY};
 
 use crate::error::{AppError, AppResult};
 use crate::pixels::Pixels;
@@ -28,6 +31,35 @@ pub fn copy_image(image: &Pixels, png: &[u8]) -> AppResult<()> {
         }
         put(CF_DIB.0.into(), &dib)
     }
+}
+
+/// Copies a file: pasting it in a folder, a mail or a chat makes a copy of it there.
+pub fn copy_file(path: &Path) -> AppResult<()> {
+    let list = file_list(&std::path::absolute(path)?);
+    let _open = Open::new()?;
+    // SAFETY: the clipboard is open, and stays so until `_open` is dropped.
+    unsafe {
+        EmptyClipboard()?;
+        keep_on_this_computer();
+        // Never to be moved there: the library needs it.
+        let effect = RegisterClipboardFormatW(w!("Preferred DropEffect"));
+        if effect != 0 {
+            put(effect, &DROPEFFECT_COPY.0.to_le_bytes())?;
+        }
+        put(CF_HDROP.0.into(), &list)
+    }
+}
+
+/// A `DROPFILES` with one path: where the list starts, a point and a flag that mean nothing here,
+/// whether it is UTF-16, and the path with one zero for its end and one for that of the list.
+fn file_list(path: &Path) -> Vec<u8> {
+    let header = [20u32, 0, 0, 0, 1];
+    let path = path.as_os_str().encode_wide().chain([0, 0]);
+    header
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .chain(path.flat_map(u16::to_le_bytes))
+        .collect()
 }
 
 /// Windows can send what is copied to the user's other devices, by way of Microsoft (Settings →
@@ -96,4 +128,20 @@ unsafe fn put(format: u32, data: &[u8]) -> AppResult<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_is_copied_as_a_list_of_one() {
+        let list = file_list(Path::new("C:\\\u{e9}.mp4"));
+        assert_eq!(list.len(), 20 + 2 * ("C:\\x.mp4".len() + 2));
+        assert_eq!(list[..4], 20u32.to_le_bytes());
+        assert_eq!(list[16..20], 1u32.to_le_bytes());
+        assert_eq!(list[20..22], [b'C', 0]);
+        assert_eq!(list[26..28], [0xe9, 0]);
+        assert_eq!(list[list.len() - 4..], [0; 4]);
+    }
 }

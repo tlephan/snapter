@@ -16,9 +16,21 @@ use windows::Win32::UI::Shell::{
 
 use crate::error::{AppError, AppResult};
 
-/// Asks where to save an image. None: canceled. It needs a thread of its own, because it uses
+/// What is saved.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum File {
+    Image,
+    Video,
+}
+
+/// Asks where to save it. None: canceled. It needs a thread of its own, because it uses
 /// COM and only returns when the dialog closes.
-pub fn ask(owner: Option<isize>, folder: Option<&Path>, name: &str) -> AppResult<Option<PathBuf>> {
+pub fn ask(
+    file: File,
+    owner: Option<isize>,
+    folder: Option<&Path>,
+    name: &str,
+) -> AppResult<Option<PathBuf>> {
     std::thread::scope(|scope| {
         scope
             .spawn(|| {
@@ -26,7 +38,7 @@ pub fn ask(owner: Option<isize>, folder: Option<&Path>, name: &str) -> AppResult
                 // gone before CoUninitialize.
                 unsafe {
                     CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE).ok()?;
-                    let result = show(owner.map(|h| HWND(h as *mut _)), folder, name);
+                    let result = show(file, owner.map(|h| HWND(h as *mut _)), folder, name);
                     CoUninitialize();
                     result
                 }
@@ -39,6 +51,7 @@ pub fn ask(owner: Option<isize>, folder: Option<&Path>, name: &str) -> AppResult
 /// # Safety
 /// COM must be set up on this thread.
 unsafe fn show(
+    file: File,
     owner: Option<HWND>,
     folder: Option<&Path>,
     name: &str,
@@ -48,17 +61,28 @@ unsafe fn show(
     unsafe {
         let dialog: IFileSaveDialog =
             CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-        dialog.SetFileTypes(&[
-            COMDLG_FILTERSPEC {
-                pszName: w!("PNG image"),
-                pszSpec: w!("*.png"),
-            },
-            COMDLG_FILTERSPEC {
-                pszName: w!("JPEG image"),
-                pszSpec: w!("*.jpg;*.jpeg"),
-            },
-        ])?;
-        dialog.SetDefaultExtension(w!("png"))?;
+        match file {
+            File::Image => {
+                dialog.SetFileTypes(&[
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("PNG image"),
+                        pszSpec: w!("*.png"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("JPEG image"),
+                        pszSpec: w!("*.jpg;*.jpeg"),
+                    },
+                ])?;
+                dialog.SetDefaultExtension(w!("png"))?;
+            }
+            File::Video => {
+                dialog.SetFileTypes(&[COMDLG_FILTERSPEC {
+                    pszName: w!("MP4 video"),
+                    pszSpec: w!("*.mp4"),
+                }])?;
+                dialog.SetDefaultExtension(w!("mp4"))?;
+            }
+        }
         dialog.SetOptions(dialog.GetOptions()? | FOS_OVERWRITEPROMPT | FOS_FORCEFILESYSTEM)?;
         dialog.SetFileName(&HSTRING::from(name))?;
         if let Some(folder) = folder.filter(|f| f.is_dir()) {

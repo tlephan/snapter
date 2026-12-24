@@ -5,7 +5,7 @@ import { settle } from "./test-page";
 import type { CaptureInfo } from "./types";
 
 const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => ({
-  id, created: Date.now(), width: 40, height: 30, title: "", canvas: false, ...change,
+  id, created: Date.now(), width: 40, height: 30, title: "", canvas: false, duration: null, ...change,
 });
 const all = () => ["c5", "c4", "c3"].map((id) => capture(id));
 
@@ -47,6 +47,14 @@ it("names each capture by its title, or by what it is", () => {
   expect(strip.isEmpty).toBe(false);
   strip.fill([], 60);
   expect(strip.isEmpty).toBe(true);
+});
+
+it("says how long a recording is", () => {
+  strip.fill([capture("c2", { duration: 72_400 }), capture("c1")], 60);
+  const open = shot("c2").querySelector<HTMLElement>(".shot-open")!;
+  expect(open.title.split("\n")[0]).toBe("Recording");
+  expect(open.getAttribute("aria-label")).toContain("Recording, 1:12, ");
+  expect([...host.querySelectorAll(".shot-length")].map((el) => el.textContent)).toEqual(["1:12"]);
 });
 
 it("opens and deletes with a click, but not between captures", () => {

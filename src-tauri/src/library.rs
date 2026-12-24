@@ -7,13 +7,15 @@
 //!     ├── info.json   its size, time and the title of the window
 //!     ├── edits.json  what was drawn on it and how it is cropped (written by the UI)
 //!     ├── picture-1.png and so on: pictures put on a canvas; never changed either
+//!     ├── Recording 20261224-153012-481.mp4   if it is a recording; never changed either
 //!     └── thumb.png   a small preview, with the edits
 //! ```
 //!
 //! Keeping the edits apart from the image means every arrow and text can still be changed, and
 //! a crop undone, months later.
 //!
-//! A blank canvas is a capture like any other, with a white image.
+//! A blank canvas is a capture like any other, with a white image. A recording is one too: its
+//! image is the first picture of the video, and its edits say what is cut out.
 
 use std::fs;
 use std::io;
@@ -53,6 +55,17 @@ pub struct CaptureInfo {
     /// It started as a blank canvas: pasted pictures go onto it.
     #[serde(default)]
     pub canvas: bool,
+    /// How long the video is, in milliseconds, if this is a recording.
+    #[serde(default)]
+    pub duration: Option<u64>,
+}
+
+/// What a new folder in the library is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Picture,
+    Canvas,
+    Recording,
 }
 
 #[derive(Debug, Clone)]
@@ -73,7 +86,7 @@ impl Library {
         width: u32,
         height: u32,
         title: &str,
-        canvas: bool,
+        kind: Kind,
     ) -> AppResult<CaptureInfo> {
         let base = now.format(ID_FORMAT).to_string();
         let mut id = base.clone();
@@ -93,12 +106,50 @@ impl Library {
             width,
             height,
             title: title.trim().chars().take(MAX_TITLE).collect(),
-            canvas,
+            canvas: kind == Kind::Canvas,
+            // Not known yet (`finish_recording`).
+            duration: (kind == Kind::Recording).then_some(0),
             id,
         };
-        let json = serde_json::to_vec_pretty(&info)?;
-        write_atomic(&self.dir.join(&info.id).join(INFO), &json)?;
+        self.write_info(&info)?;
         Ok(info)
+    }
+
+    fn write_info(&self, info: &CaptureInfo) -> AppResult<()> {
+        let json = serde_json::to_vec_pretty(info)?;
+        Ok(write_atomic(&self.folder(&info.id)?.join(INFO), &json)?)
+    }
+
+    /// The video of a recording. Its name says when it was made: this is the file that the user
+    /// pastes elsewhere.
+    pub fn recording(&self, id: &str) -> AppResult<PathBuf> {
+        Ok(self.folder(id)?.join(format!("Recording {id}.mp4")))
+    }
+
+    /// The video without what is cut out, made again whenever it is needed.
+    pub fn cut_recording(&self, id: &str) -> AppResult<PathBuf> {
+        Ok(self.folder(id)?.join(format!("Recording {id} (cut).mp4")))
+    }
+
+    /// Lists a recording from now on. Its video is complete, and begins with the picture `first`.
+    pub fn finish_recording(&self, info: &CaptureInfo, first: &Pixels) -> AppResult<()> {
+        self.write_info(info)?;
+        self.write_thumb(&info.id, first)?;
+        // The last one: with it, the recording is listed.
+        self.write_image(&info.id, &first.to_png()?)
+    }
+
+    /// Removes the folder of a recording that came to nothing. One that is listed stays.
+    pub fn drop_unfinished(&self, id: &str) {
+        let Ok(folder) = self.folder(id) else {
+            return;
+        };
+        if folder.join(IMAGE).exists() {
+            return;
+        }
+        if let Err(err) = fs::remove_dir_all(&folder) {
+            log::warn!("could not remove an unfinished recording: {err}");
+        }
     }
 
     pub fn info(&self, id: &str) -> AppResult<CaptureInfo> {
@@ -195,6 +246,20 @@ impl Library {
 
     /// Up to `limit` captures from before `before` (or the newest ones), newest first.
     pub fn list(&self, before: Option<&str>, limit: usize) -> AppResult<Vec<CaptureInfo>> {
+        self.list_if(before, limit, |_| true)
+    }
+
+    /// The same without recordings.
+    pub fn list_pictures(&self, limit: usize) -> AppResult<Vec<CaptureInfo>> {
+        self.list_if(None, limit, |info| info.duration.is_none())
+    }
+
+    fn list_if(
+        &self,
+        before: Option<&str>,
+        limit: usize,
+        is_wanted: impl Fn(&CaptureInfo) -> bool,
+    ) -> AppResult<Vec<CaptureInfo>> {
         let mut ids: Vec<String> = fs::read_dir(&self.dir)?
             .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
             .filter(|name| is_id(name) && before.is_none_or(|b| name.as_str() < b))
@@ -211,7 +276,7 @@ impl Library {
             let info = serde_json::from_slice::<CaptureInfo>(&json).ok()?;
             Some(CaptureInfo { id, ..info })
         });
-        Ok(captures.take(limit).collect())
+        Ok(captures.filter(is_wanted).take(limit).collect())
     }
 
     /// Moves a capture to the Recycle Bin.
@@ -311,7 +376,10 @@ mod tests {
             let at = Local
                 .with_ymd_and_hms(2026, 12, 24, 15, 30, second)
                 .unwrap();
-            let info = self.0.create(at, 2, 1, " A window ", false).unwrap();
+            let info = self
+                .0
+                .create(at, 2, 1, " A window ", Kind::Picture)
+                .unwrap();
             self.0
                 .write_image(&info.id, &image().to_png().unwrap())
                 .unwrap();
@@ -380,7 +448,7 @@ mod tests {
     fn a_canvas_keeps_the_pictures_put_on_it() {
         let lib = Scratch::new("pictures");
         let at = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 9).unwrap();
-        let canvas = lib.0.create(at, 2, 1, "", true).unwrap();
+        let canvas = lib.0.create(at, 2, 1, "", Kind::Canvas).unwrap();
         assert!(lib.0.info(&canvas.id).unwrap().canvas);
         let png = image().to_png().unwrap();
         for name in ["picture-1.png", "picture-2.png"] {
@@ -403,7 +471,47 @@ mod tests {
 
         // info.json from before there were canvases.
         let old = r#"{"id":"","created":0,"width":2,"height":1}"#;
-        assert!(!serde_json::from_str::<CaptureInfo>(old).unwrap().canvas);
+        let old = serde_json::from_str::<CaptureInfo>(old).unwrap();
+        assert!(!old.canvas && old.duration.is_none());
+    }
+
+    #[test]
+    fn a_recording_is_listed_once_it_is_complete() {
+        let lib = Scratch::new("recording");
+        let picture = lib.add(1);
+        let at = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 9).unwrap();
+        let new = || lib.0.create(at, 2, 1, "", Kind::Recording).unwrap();
+        let info = new();
+        let video = lib.0.recording(&info.id).unwrap();
+        assert_eq!(
+            video.file_name().unwrap(),
+            "Recording 20261224-153009-000.mp4"
+        );
+        assert_ne!(video, lib.0.cut_recording(&info.id).unwrap());
+        assert!(lib.0.recording("..").is_err() && lib.0.cut_recording("..").is_err());
+        fs::write(&video, b"video").unwrap();
+        assert_eq!(lib.0.list(None, 9).unwrap(), std::slice::from_ref(&picture));
+
+        let info = CaptureInfo {
+            duration: Some(4200),
+            ..info
+        };
+        lib.0.finish_recording(&info, &image()).unwrap();
+        assert_eq!(
+            lib.0.list(None, 9).unwrap(),
+            [info.clone(), picture.clone()]
+        );
+        assert_eq!(lib.0.list_pictures(9).unwrap(), [picture]);
+        assert!(lib.0.read_thumb(&info.id).is_ok());
+
+        // What came to nothing goes, and what is complete never does.
+        let unfinished = new();
+        fs::write(lib.0.recording(&unfinished.id).unwrap(), b"half").unwrap();
+        for id in [&unfinished.id, &info.id, ".."] {
+            lib.0.drop_unfinished(id);
+        }
+        assert!(lib.0.recording(&unfinished.id).is_err());
+        assert_eq!(fs::read(&video).unwrap(), b"video");
     }
 
     #[test]
@@ -415,7 +523,7 @@ mod tests {
         assert_eq!(same_moment.id, "20261224-153002-000-2");
         // Not finished, and not a capture.
         let at = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 3).unwrap();
-        lib.0.create(at, 2, 1, "", false).unwrap();
+        lib.0.create(at, 2, 1, "", Kind::Picture).unwrap();
         fs::create_dir(lib.0.dir.join("holiday photos")).unwrap();
 
         let newest = lib.0.list(None, 2).unwrap();
@@ -457,15 +565,18 @@ mod tests {
         let lib = Scratch::new("moment");
         let at = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 1).unwrap();
         let ids: Vec<String> = (0..100)
-            .map(|_| lib.0.create(at, 2, 1, "", false).unwrap().id)
+            .map(|_| lib.0.create(at, 2, 1, "", Kind::Picture).unwrap().id)
             .collect();
         assert_eq!(ids[0], "20261224-153001-000");
         assert_eq!(ids[99], "20261224-153001-000-100");
         assert!(ids.iter().all(|id| is_id(id)));
-        assert!(lib.0.create(at, 2, 1, "", false).is_err(), "it gives up");
+        assert!(
+            lib.0.create(at, 2, 1, "", Kind::Picture).is_err(),
+            "it gives up"
+        );
         // Nor without its folder, and then it doesn't try a hundred names.
         let gone = Library::new(lib.0.dir.join("gone"));
-        assert!(gone.create(at, 2, 1, "", false).is_err());
+        assert!(gone.create(at, 2, 1, "", Kind::Picture).is_err());
         assert!(gone.list(None, 1).is_err());
     }
 
@@ -473,7 +584,10 @@ mod tests {
     fn long_titles_are_cut() {
         let lib = Scratch::new("title");
         let title = "\u{e9}".repeat(MAX_TITLE + 5);
-        let info = lib.0.create(Local::now(), 2, 1, &title, false).unwrap();
+        let info = lib
+            .0
+            .create(Local::now(), 2, 1, &title, Kind::Picture)
+            .unwrap();
         assert_eq!(info.title.chars().count(), MAX_TITLE);
     }
 
@@ -502,7 +616,11 @@ mod tests {
     #[test]
     fn files_that_cannot_be_read_are_not_taken_for_missing_ones() {
         let lib = Scratch::new("unreadable");
-        let id = lib.0.create(Local::now(), 2, 1, "", false).unwrap().id;
+        let id = lib
+            .0
+            .create(Local::now(), 2, 1, "", Kind::Picture)
+            .unwrap()
+            .id;
         // Folders with the names of the files.
         for name in [IMAGE, EDITS] {
             fs::create_dir(lib.0.dir.join(&id).join(name)).unwrap();

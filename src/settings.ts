@@ -21,9 +21,21 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["Ctrl+Scroll", "Zoom"],
   ["Ctrl+0 / Ctrl+1", "Fit in the window / 100%"],
   ["Space+drag", "Move the view"],
+  ["Space", "In a recording: play or pause"],
+  ["← / →", "In a recording: one frame back or on, with Shift a second"],
+  ["I / O", "In a recording: start / end of the part to cut out"],
 ];
 
-type Toggle = "openEditor" | "autoCopy" | "includePointer" | "closeToTray" | "launchAtStartup" | "agentAccess";
+type Toggle =
+  | "openEditor"
+  | "autoCopy"
+  | "includePointer"
+  | "recordSound"
+  | "recordMicrophone"
+  | "recordPointer"
+  | "closeToTray"
+  | "launchAtStartup"
+  | "agentAccess";
 
 export class SettingsDialog {
   private readonly dialog = byId<HTMLDialogElement>("settings");
@@ -83,6 +95,13 @@ export class SettingsDialog {
     this.dialog.showModal();
   }
 
+  /** They were changed elsewhere: on the bar of a recording. */
+  update(settings: Settings): void {
+    this.settings = settings;
+    if (!this.stopRecording) this.show();
+    this.onApplied(settings, this.problems);
+  }
+
   private show(): void {
     const { settings, problems } = this;
     for (const input of this.dialog.querySelectorAll<HTMLInputElement>("input[data-setting]")) {
@@ -120,7 +139,7 @@ export class SettingsDialog {
       this.problems = applied;
       byId("shortcut-note").hidden = true;
       this.show();
-      for (const key of ["captureShortcut", "screenShortcut", "repeatShortcut"] as const) {
+      for (const key of ["captureShortcut", "screenShortcut", "repeatShortcut", "recordShortcut"] as const) {
         const asked = change[key];
         if (asked && applied.settings[key] !== asked) this.note(`Another app uses ${shortcutLabel(asked)}. Choose other keys.`);
       }

@@ -2,11 +2,11 @@
 
 # Snapter - Screenshots with a simple editor
 
-A fast, 100% local screenshot app for Windows. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop.
+A fast, 100% local screenshot app for Windows. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop. Or record it as a video, and cut out what doesn't belong.
 
 ![Snapter with a capture open: an arrow, a box, a callout, a highlight and blurred email addresses drawn on it](./docs/screenshot.png)
 
-Built with **Rust + Tauri 2**. Capturing, picking an area, the clipboard and the image files are native Rust; the editor is a dependency-free TypeScript page (about 24 KB of script gzipped).
+Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipboard and the files are native Rust; the editor is a dependency-free TypeScript page (about 28 KB of script gzipped).
 
 ## Features
 
@@ -34,6 +34,11 @@ Built with **Rust + Tauri 2**. Capturing, picking an area, the clipboard and the
 - **Nothing is final.** The capture itself is never changed: arrows can be moved, text rewritten and a crop undone, also weeks later.
 - **Your captures stay at hand** in a row along the bottom, and all together under *All captures*. If you prefer them in a column beside the picture, choose *Settings → All captures panel → Left side*. The arrow next to *All captures* hides them when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin.
 - **Copy or save the result.** `Ctrl+C` copies the picture with everything on it; `Ctrl+S` saves it as PNG or JPEG.
+- **Record a video.** *Record*, next to *Capture*, or `Ctrl+Shift+Print Screen`. Pick an area, a window or the whole screen as for a capture, then:
+  - choose on the bar what is in it besides the picture: the **sound** the computer plays, the **microphone** (off until you turn it on) and the mouse **pointer**. It remembers your choice. Press *Record*, and after 3, 2, 1 it starts;
+  - *Pause* or *Stop* it on the bar, which never shows in the video. *Discard* moves it to the Recycle Bin. The shortcut stops it, too. Recording a window records its place on the screen, so leave the window where it is;
+  - watch it in the window. Drag the two handles below the video, or press `I` and `O` while it plays, to select a part: *Cut out* leaves it out, *Keep only* leaves everything else out. You can cut as often as you like, undo it, or restore it all weeks later;
+  - `Ctrl+C` copies the video as a file, to paste in a chat, a mail or a folder. `Ctrl+S` saves it as MP4 (H.264 and AAC, 30 frames per second), which plays everywhere. *Picture of this frame* makes a capture you can draw on.
 - **Other pictures too.** Paste one (`Ctrl+V`), open a file (`Ctrl+O`) or drop it on the window.
 - **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.
 - **At home on your desktop.** Tray icon, optional *Start with Windows*, light and dark theme, several monitors with different scaling, and shortcuts you can change.
@@ -53,22 +58,24 @@ Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no adm
 | Capture an area or window | `Print Screen` |
 | Capture the whole screen | `Ctrl+Print Screen` |
 | Capture the same area again | `Shift+Print Screen` |
+| Start or stop a recording | `Ctrl+Shift+Print Screen` |
 
 They work while Snapter is running, also when it is only in the tray. Turn on *Settings → Start with Windows* to have them after every restart.
 
-Change them or turn them off in *Settings*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E`, or `Ctrl+Shift+F9` / `F10` / `F11`.
+Change them or turn them off in *Settings*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E` / `G`, or `Ctrl+Shift+F9` / `F10` / `F11` / `F12`.
 
 - **Windows opens its Snipping Tool with `Print Screen`** on many computers. Settings then says so, with a link to the Windows setting that turns it off.
 - **Other screenshot apps**, can listen to `Print Screen` without Windows knowing. Then both react. Change the key in one of them.
 
 ## Command line
 
-A script, a macro key or a taskbar shortcut can start a capture. If the app is running, it gets the request.
+A script, a macro key or a taskbar shortcut can start a capture or a recording. If the app is running, it gets the request.
 
 ```text
 snapter --capture     pick an area, a window or a screen
 snapter --screen      take the screen the pointer is on
 snapter --repeat      take the same area as last time
+snapter --record      record a video, or stop the recording
 snapter --minimized   start in the tray
 snapter --help
 ```
@@ -100,6 +107,7 @@ snapter-cli --help          all options and exit codes
 
 - **Snapter sends nothing itself, but an agent may.** What it gets usually goes to its AI provider. That is why this is off at first.
 - **Agents get the finished picture.** What you blurred or cropped away isn't in it, and there is no option to get the original. Window titles are left out unless the agent asks for them (`--titles`).
+- **Agents don't get recordings.** `latest` is the newest picture, also when there is a newer video.
 - **You choose what `pick` shows.** The screen says that an AI agent asks, and `Esc` says no. The capture is kept with your others, but your clipboard and the editor stay as they are.
 - **This is no lock.** A program that runs as you can also read your files, including the library folder below.
 
@@ -111,8 +119,9 @@ snapter-cli --help          all options and exit codes
 ├── library\                 one folder per capture, named after its date and time
 │   └── 20261224-153012-481\
 │       ├── image.png        the capture as it was taken
-│       ├── edits.json       what you drew on it, and the crop
+│       ├── edits.json       what you drew on it, and the crop, or what is cut out of a recording
 │       ├── picture-1.png    a picture you put on it, if it is a canvas
+│       ├── Recording 20261224-153012-481.mp4   the video, if it is a recording
 │       ├── thumb.png        its preview
 │       └── info.json        its size, time and window title
 └── logs\                    one file per day, kept for 14 days
@@ -120,13 +129,15 @@ snapter-cli --help          all options and exit codes
 
 *Settings → Open folder* takes you there. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`.
 
-> **Blur and crop apply to what you copy and save, not to the library.** `image.png` and the pictures on a canvas still have everything in them. Share the copied or saved picture, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
+> **Blur, crop and cuts apply to what you copy and save, not to the library.** `image.png`, the pictures on a canvas and the recorded video still have everything in them. Share what you copied or saved, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
 >
 > **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same.
 
 ## Not included
 
-No scrolling capture, video, text recognition or uploads. Snapter is for Windows only: its capture code is written for Windows.
+No scrolling capture, text recognition or uploads. Recordings have no webcam picture, and can't be drawn on or saved as GIF. Snapter is for Windows only: its capture code is written for Windows.
+
+Recording needs the video functions of Windows. On an N edition of Windows, add them first: *Windows Settings → System → Optional features → Media Feature Pack*. Everything else works without them.
 
 ## Development
 

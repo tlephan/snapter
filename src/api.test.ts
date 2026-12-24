@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
-import { api, errorText, previewUrl } from "./api";
+import { api, errorText, previewUrl, videoUrl } from "./api";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 const rust = vi.mocked(invoke);
@@ -45,4 +45,5 @@ it("captures at once unless told otherwise, and never fails to log", async () =>
 
 it("asks for a preview by id and version", () => {
   expect(previewUrl("c1", 4)).toBe("http://capture.localhost/c1?v=4");
+  expect(videoUrl("c1")).toBe("http://capture.localhost/video/c1");
 });

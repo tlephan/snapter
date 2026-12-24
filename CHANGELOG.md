@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Record a video:** the new *Record* button next to *Capture*, `Ctrl+Shift+Print Screen` in any app, or the tray menu. Pick an area, a window or the whole screen, choose whether the computer's sound, the microphone and the mouse pointer are in it, and press *Record*. A small bar lets you pause, stop or discard it, and never shows in the video.
+- **Cut what doesn't belong:** a recording opens in a player. Select a part to cut it out, or to keep only that. The original stays as it is, so you can restore what you cut out at any time. Copy the result as a file, save it as MP4, or make a capture of a single frame to draw on.
+- Recordings are kept on this computer beside your captures. AI agents don't get them.
+- New command `snapter --record`, which starts a recording or stops it.
+
 ## 0.7.0 - 2026-12-25
 
 - **Captures on the left:** choose *Settings → All captures panel → Left side* to have your captures in a column beside the picture. The size and the zoom stay in a slim bar at the bottom. The arrow next to *All captures* hides the column and shows it again.

@@ -22,13 +22,16 @@ use windows::Win32::UI::HiDpi::{
 
 use crate::clipboard;
 use crate::error::{AppError, AppResult};
-use crate::library::CaptureInfo;
+use crate::library::{CaptureInfo, Kind};
 use crate::pixels::Pixels;
 use crate::{reveal_main_window, AppState, MAIN_WINDOW};
+use overlay::Purpose;
 use screen::Snapshot;
 use select::Selection;
 
-pub use select::Rect;
+pub use overlay::take_keyboard;
+pub use screen::{all_screens, copy_screens, from_win, monitors, Dib, Pointer};
+pub use select::{Monitor, Point, Rect};
 
 /// There is a new capture; its pixels can be loaded already.
 pub const EVENT_CAPTURED: &str = "capture:new";
@@ -85,18 +88,18 @@ impl Request {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Captured {
-    capture: CaptureInfo,
+pub struct Captured {
+    pub capture: CaptureInfo,
     /// Whether to show it in the editor (Settings → After a capture).
-    open: bool,
+    pub open: bool,
 }
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Stored {
-    id: String,
-    copied: bool,
-    error: Option<String>,
+pub struct Stored {
+    pub id: String,
+    pub copied: bool,
+    pub error: Option<String>,
 }
 
 static BUSY: AtomicBool = AtomicBool::new(false);
@@ -201,11 +204,26 @@ fn wait(
     request
 }
 
-fn take(app: &AppHandle, mut request: Request) -> AppResult<Option<(CaptureInfo, Arc<Pixels>)>> {
-    // Coordinates in real pixels on every screen, whatever its scaling.
-    // SAFETY: a plain call that applies to this thread only.
+/// Coordinates in real pixels on every screen, whatever its scaling. For this thread only.
+pub fn see_real_pixels() {
+    // SAFETY: a plain call.
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+}
 
+/// Has the user pick what to record: the area, and the title if it is a window. None: canceled,
+/// or a capture is being taken. The thread must see real pixels.
+pub fn pick_for_recording() -> AppResult<Option<(Rect, String)>> {
+    let Some(_busy) = Busy::claim() else {
+        return Ok(None);
+    };
+    let started = Instant::now();
+    let shot = Rc::new(Snapshot::take(all_screens(), false)?);
+    let picked = overlay::select(shot, started, Purpose::Recording)?;
+    Ok(picked.map(|selection| (selection.rect, selection.title.unwrap_or_default())))
+}
+
+fn take(app: &AppHandle, mut request: Request) -> AppResult<Option<(CaptureInfo, Arc<Pixels>)>> {
+    see_real_pixels();
     let mut hidden = request.hide_window && hide_main_window(app);
     if !request.delay.is_zero() {
         let (sender, newer) = mpsc::channel();
@@ -223,7 +241,7 @@ fn take(app: &AppHandle, mut request: Request) -> AppResult<Option<(CaptureInfo,
     let captured = picked.and_then(|picked| match picked {
         Some((selection, pixels)) => {
             let title = selection.title.unwrap_or_default();
-            add(&state, pixels, &title, false, open).map(Some)
+            add(&state, pixels, &title, Kind::Picture, open).map(Some)
         }
         None => Ok(None),
     });
@@ -254,7 +272,7 @@ fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selec
     let state = app.state::<AppState>();
     let config = state.config.snapshot();
     let started = Instant::now();
-    let everything = screen::all_screens();
+    let everything = all_screens();
     // Only what is needed: copying the screens is the slowest part of a capture.
     let at_once = match mode {
         Mode::Area => None,
@@ -268,7 +286,14 @@ fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selec
     let grabbed = started.elapsed();
     let selection = match at_once {
         Some(rect) => Some(Selection { rect, title: None }),
-        None => overlay::select(shot.clone(), started, for_agent)?,
+        None => {
+            let purpose = if for_agent {
+                Purpose::Agent
+            } else {
+                Purpose::Capture
+            };
+            overlay::select(shot.clone(), started, purpose)?
+        }
     };
     let Some(selection) = selection else {
         return Ok(None);
@@ -303,13 +328,13 @@ pub fn add(
     state: &AppState,
     pixels: Pixels,
     title: &str,
-    canvas: bool,
+    kind: Kind,
     open: bool,
 ) -> AppResult<(CaptureInfo, Arc<Pixels>)> {
     let now = chrono::Local::now();
     let info = state
         .library
-        .create(now, pixels.width, pixels.height, title, canvas)?;
+        .create(now, pixels.width, pixels.height, title, kind)?;
     let pixels = Arc::new(pixels);
     state.newest.keep(&info.id, pixels.clone(), open);
     Ok((info, pixels))
@@ -373,7 +398,7 @@ pub fn store_quietly(state: &AppState, id: &str, pixels: &Pixels) -> AppResult<(
 }
 
 /// Returns whether the window was showing.
-fn hide_main_window(app: &AppHandle) -> bool {
+pub fn hide_main_window(app: &AppHandle) -> bool {
     let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
         return false;
     };
@@ -392,7 +417,7 @@ fn hide_main_window(app: &AppHandle) -> bool {
 
 /// The page shows the window once the capture is drawn, so the one before it never flashes by.
 /// If it doesn't get to that, the window shows anyway.
-fn reveal_if_late(app: &AppHandle, number: usize) {
+pub fn reveal_if_late(app: &AppHandle, number: usize) {
     let app = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(REVEAL_TIMEOUT);
@@ -466,7 +491,7 @@ mod tests {
     fn an_added_image_is_listed_once_it_is_written() {
         let app = TestApp::new("add");
         let pixels = Pixels::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
-        let (info, pixels) = add(&app, pixels, "Title", true, false).unwrap();
+        let (info, pixels) = add(&app, pixels, "Title", Kind::Canvas, false).unwrap();
         assert_eq!((info.width, info.height, info.canvas), (2, 1, true));
         assert!(app.library.list(None, 9).unwrap().is_empty());
         store_quietly(&app, &info.id, &pixels).unwrap();
@@ -489,7 +514,7 @@ mod tests {
         let app = TestApp::new("store");
         let new = || {
             let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
-            add(&app, pixels, "", false, false).unwrap()
+            add(&app, pixels, "", Kind::Picture, false).unwrap()
         };
         let is_stored =
             |id: &str| app.library.read_image(id).is_ok() && app.library.read_thumb(id).is_ok();

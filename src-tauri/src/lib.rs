@@ -5,8 +5,10 @@
 //!   - `screen`     one picture of all screens (GDI), the monitors and the windows
 //!   - `overlay`    the full-screen window to pick an area on, drawn natively
 //!   - `select`     what the pointer selects (pure logic)
+//! - `record`       records an area as a video, with sound
+//! - `paint`        drawing with GDI, for the overlay and the recording bar
 //! - `pixels`       an image in memory: PNG, JPEG, clipboard bitmap, previews
-//! - `clipboard`    puts an image on the clipboard
+//! - `clipboard`    puts an image or a recording on the clipboard
 //! - `library`      the captures on disk, one folder each
 //! - `save_dialog`  the Windows "Save as" dialog
 //! - `config`       `config.json` settings, written atomically
@@ -30,8 +32,10 @@ mod config;
 mod error;
 mod library;
 mod logs;
+mod paint;
 mod paths;
 mod pixels;
+mod record;
 mod save_dialog;
 mod shortcuts;
 #[cfg(test)]
@@ -39,13 +43,14 @@ mod testing;
 mod tray;
 mod window_state;
 
+use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use tauri::http::{self, header, StatusCode};
-use tauri::{AppHandle, Manager, RunEvent, Url, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WindowEvent};
 
 use crate::config::ConfigStore;
 use crate::error::AppResult;
@@ -56,8 +61,13 @@ use crate::pixels::Pixels;
 pub const MAIN_WINDOW: &str = "main";
 /// Port of the Vite dev server (`build.devUrl` in tauri.conf.json).
 const DEV_SERVER_PORT: u16 = 1430;
-/// Previews are loaded as `http://capture.localhost/<id>`.
-const PREVIEW_SCHEME: &str = "capture";
+/// The window went to the tray. The page doesn't notice, and a video would play on.
+const EVENT_HIDDEN: &str = "app:hidden";
+/// Previews are loaded as `http://capture.localhost/<id>`, and recordings from
+/// `http://capture.localhost/video/<id>`.
+const LIBRARY_SCHEME: &str = "capture";
+/// Most bytes of a video sent at once. The page asks for the next ones when it needs them.
+const VIDEO_PART: u64 = 4 * 1024 * 1024;
 /// How long quitting waits for captures that are still being written.
 const EXIT_PATIENCE: Duration = Duration::from_secs(10);
 
@@ -72,6 +82,8 @@ pub struct AppState {
     pub settings_lock: Mutex<()>,
     /// Held while a capture is copied and written.
     pub store_lock: Mutex<()>,
+    /// Held while a recording is cut.
+    pub export_lock: Mutex<()>,
     pub writes: Writes,
     /// The file saved last, for "Show in folder".
     pub last_saved: Mutex<Option<PathBuf>>,
@@ -99,6 +111,7 @@ impl AppState {
             unavailable_shortcuts: Mutex::new(unavailable_shortcuts),
             settings_lock: Mutex::new(()),
             store_lock: Mutex::new(()),
+            export_lock: Mutex::new(()),
             writes: Writes::default(),
             last_saved: Mutex::new(None),
             reveal: Reveal::default(),
@@ -260,6 +273,7 @@ pub fn run_cli() -> std::process::ExitCode {
 fn obey(app: &AppHandle, command: cli::Command) {
     match command {
         cli::Command::Capture(mode) => capture::start(app, capture::Request::now(mode)),
+        cli::Command::Record => record::toggle(app, false),
         cli::Command::Open { minimized: false } => reveal_main_window(app),
         _ => {}
     }
@@ -296,11 +310,15 @@ fn run_app(command: cli::Command) {
         // Both are used from Rust only; the page gets no permission for them.
         .plugin(tauri_plugin_opener::init())
         .plugin(shortcuts::plugin())
-        .register_asynchronous_uri_scheme_protocol(PREVIEW_SCHEME, |context, request, responder| {
+        .register_asynchronous_uri_scheme_protocol(LIBRARY_SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                let state = app.state::<AppState>();
-                responder.respond(preview(&state.library, request.uri().path()));
+                let library = &app.state::<AppState>().library;
+                let path = request.uri().path();
+                responder.respond(match path.strip_prefix("/video/") {
+                    Some(id) => video(library, id, request.headers()),
+                    None => preview(library, path),
+                });
             });
         })
         .setup(move |app| setup(app, paths, legacy, command))
@@ -308,6 +326,7 @@ fn run_app(command: cli::Command) {
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
             commands::capture,
+            commands::record_video,
             commands::list_captures,
             commands::load_image,
             commands::load_edits,
@@ -320,6 +339,8 @@ fn run_app(command: cli::Command) {
             commands::load_picture,
             commands::copy_image,
             commands::save_image,
+            commands::save_recording,
+            commands::copy_recording,
             commands::show_saved_file,
             commands::open_data_dir,
             commands::open_keyboard_settings,
@@ -433,7 +454,7 @@ fn setup(
             }
         });
     }
-    if let cli::Command::Capture(_) = command {
+    if let cli::Command::Capture(_) | cli::Command::Record = command {
         obey(app.handle(), command);
     }
     Ok(())
@@ -459,6 +480,7 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
             }
             if state.config.snapshot().settings.close_to_tray {
                 let _ = window.hide();
+                let _ = window.emit(EVENT_HIDDEN, ());
             } else {
                 tray::request_quit(window.app_handle());
             }
@@ -468,6 +490,7 @@ fn on_window_event(window: &tauri::Window, event: &WindowEvent) {
 }
 
 fn on_exit(app: &AppHandle) {
+    record::end();
     if let Some(state) = app.try_state::<AppState>() {
         if !state.writes.wait(EXIT_PATIENCE) {
             log::error!("quit before everything was written");
@@ -501,6 +524,66 @@ fn preview(library: &Library, path: &str) -> http::Response<Vec<u8>> {
         );
     }
     response
+}
+
+/// Answers `http://capture.localhost/video/<id>` with a part of the recording, as the page asks
+/// for it: a video can be far too large to send in one piece.
+fn video(library: &Library, id: &str, asked: &http::HeaderMap) -> http::Response<Vec<u8>> {
+    let read = || -> AppResult<(Vec<u8>, u64, u64)> {
+        let mut file = std::fs::File::open(library.recording(id)?)?;
+        let size = file.metadata()?.len();
+        let range = asked.get(header::RANGE).and_then(|r| r.to_str().ok());
+        let (from, length) = part_of(range, size);
+        file.seek(SeekFrom::Start(from))?;
+        let mut bytes = Vec::with_capacity(length as usize);
+        file.take(length).read_to_end(&mut bytes)?;
+        Ok((bytes, from, size))
+    };
+    let (bytes, from, size) = match read() {
+        Ok(read) => read,
+        Err(_) => {
+            let mut response = http::Response::new(Vec::new());
+            *response.status_mut() = StatusCode::NOT_FOUND;
+            return response;
+        }
+    };
+    let end = (from + bytes.len() as u64).saturating_sub(1);
+    let mut response = http::Response::new(bytes);
+    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    let headers = response.headers_mut();
+    let fixed = header::HeaderValue::from_static;
+    headers.insert(header::CONTENT_TYPE, fixed("video/mp4"));
+    headers.insert(header::ACCEPT_RANGES, fixed("bytes"));
+    if let Ok(range) = format!("bytes {from}-{end}/{size}").parse() {
+        headers.insert(header::CONTENT_RANGE, range);
+    }
+    // The page takes single pictures out of it, which the webview only allows then.
+    let origin = asked.get(header::ORIGIN).filter(|origin| {
+        let url = origin.to_str().ok().and_then(|text| Url::parse(text).ok());
+        url.is_some_and(|url| is_app_url(&url))
+    });
+    if let Some(origin) = origin {
+        headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin.clone());
+    }
+    response
+}
+
+/// Where to start in a file of `size` bytes, and how many to send, for a range such as
+/// `bytes=100-` or `bytes=100-199`. The rest of what was asked for is asked for again.
+fn part_of(range: Option<&str>, size: u64) -> (u64, u64) {
+    let (from, to) = range
+        .and_then(|range| range.strip_prefix("bytes=")?.split_once('-'))
+        .unwrap_or_default();
+    let last = size.saturating_sub(1);
+    let (from, to) = match (from.parse(), to.parse()) {
+        // The last so many bytes.
+        (Err(_), Ok(count)) => (size.saturating_sub(count), last),
+        (from, to) => (from.unwrap_or(0), to.unwrap_or(last).min(last)),
+    };
+    (
+        from,
+        (to + 1).saturating_sub(from).min(size).min(VIDEO_PART),
+    )
 }
 
 /// Keeps the webview on the app's own page. Without it, a file dropped on the window (or a
@@ -579,6 +662,7 @@ fn install_panic_hook() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::Kind;
 
     #[test]
     fn only_the_apps_own_page_can_be_shown() {
@@ -679,7 +763,7 @@ mod tests {
     fn pixels_come_from_memory_until_they_are_on_disk() {
         let app = testing::TestApp::new("image");
         let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
-        let (info, kept) = capture::add(&app, pixels, "", false, true).unwrap();
+        let (info, kept) = capture::add(&app, pixels, "", Kind::Picture, true).unwrap();
         assert!(Arc::ptr_eq(&app.image(&info.id, true).unwrap(), &kept));
         capture::store_quietly(&app, &info.id, &kept).unwrap();
         assert!(Arc::ptr_eq(&app.image(&info.id, false).unwrap(), &kept));
@@ -694,7 +778,7 @@ mod tests {
     fn previews_are_answered_like_files_on_a_server() {
         let app = testing::TestApp::new("preview");
         let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
-        let (info, pixels) = capture::add(&app, pixels, "", false, false).unwrap();
+        let (info, pixels) = capture::add(&app, pixels, "", Kind::Picture, false).unwrap();
         let path = format!("/{}", info.id);
         // The page may ask before there is one, and must be able to ask again.
         let missing = preview(&app.library, &path);
@@ -711,6 +795,52 @@ mod tests {
         for path in ["/", "/..", "/../config.json"] {
             let refused = preview(&app.library, path);
             assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_video_is_sent_in_parts() {
+        assert_eq!(part_of(None, 1000), (0, 1000));
+        assert_eq!(part_of(Some("bytes=0-"), 1000), (0, 1000));
+        assert_eq!(part_of(Some("bytes=100-199"), 1000), (100, 100));
+        assert_eq!(part_of(Some("bytes=900-5000"), 1000), (900, 100));
+        assert_eq!(part_of(Some("bytes=-300"), 1000), (700, 300));
+        assert_eq!(part_of(Some("bytes=2000-"), 1000), (2000, 0));
+        assert_eq!(part_of(Some("bytes=0-"), 0).0, 0);
+        assert_eq!(part_of(Some("nonsense"), 1000), (0, 1000));
+        let large = 3 * VIDEO_PART;
+        assert_eq!(part_of(Some("bytes=5-"), large), (5, VIDEO_PART));
+
+        let app = testing::TestApp::new("video");
+        let now = chrono::Local::now();
+        let info = app.library.create(now, 2, 2, "", Kind::Recording).unwrap();
+        std::fs::write(app.library.recording(&info.id).unwrap(), b"0123456789").unwrap();
+        let ask = |id: &str, headers: &[(header::HeaderName, &'static str)]| {
+            let headers = headers.iter().cloned();
+            let headers = headers.map(|(n, v)| (n, header::HeaderValue::from_static(v)));
+            video(&app.library, id, &headers.collect())
+        };
+        let part = ask(
+            &info.id,
+            &[
+                (header::RANGE, "bytes=2-4"),
+                (header::ORIGIN, "http://tauri.localhost"),
+            ],
+        );
+        assert_eq!(part.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(part.body(), b"234");
+        assert_eq!(part.headers()[header::CONTENT_RANGE], "bytes 2-4/10");
+        assert_eq!(
+            part.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN],
+            "http://tauri.localhost"
+        );
+        let other = ask(&info.id, &[(header::ORIGIN, "https://example.com")]);
+        assert_eq!(other.body(), b"0123456789");
+        assert!(!other
+            .headers()
+            .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+        for id in ["", "..", "20261224-153001-000"] {
+            assert_eq!(ask(id, &[]).status(), StatusCode::NOT_FOUND, "{id}");
         }
     }
 }

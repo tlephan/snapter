@@ -27,12 +27,19 @@ pub struct Settings {
     pub capture_shortcut: String,
     pub screen_shortcut: String,
     pub repeat_shortcut: String,
+    /// Starts and ends a recording.
+    pub record_shortcut: String,
     /// Show a new capture in the editor.
     pub open_editor: bool,
     /// Copy a new capture to the clipboard.
     pub auto_copy: bool,
     /// Draw the mouse pointer on captures.
     pub include_pointer: bool,
+    /// What is in a recording besides the picture: what the computer plays, the microphone, and
+    /// the mouse pointer. Also chosen on the recording bar.
+    pub record_sound: bool,
+    pub record_microphone: bool,
+    pub record_pointer: bool,
     /// Show the captures beside the open one: along the bottom of the window, or on its left.
     pub show_captures: bool,
     /// "bottom" | "left"
@@ -51,9 +58,15 @@ impl Default for Settings {
             capture_shortcut: shortcuts::CAPTURE_DEFAULTS[0].into(),
             screen_shortcut: shortcuts::SCREEN_DEFAULTS[0].into(),
             repeat_shortcut: shortcuts::REPEAT_DEFAULTS[0].into(),
+            record_shortcut: shortcuts::RECORD_DEFAULTS[0].into(),
             open_editor: true,
             auto_copy: true,
             include_pointer: false,
+            record_sound: true,
+            // Nobody should be heard who didn't expect it.
+            record_microphone: false,
+            // A video usually shows how something is done.
+            record_pointer: true,
             show_captures: true,
             captures_position: "bottom".into(),
             // The shortcuts work only while the app runs.
@@ -77,6 +90,7 @@ impl Settings {
             (&mut self.capture_shortcut, shortcuts::CAPTURE_DEFAULTS[0]),
             (&mut self.screen_shortcut, shortcuts::SCREEN_DEFAULTS[0]),
             (&mut self.repeat_shortcut, shortcuts::REPEAT_DEFAULTS[0]),
+            (&mut self.record_shortcut, shortcuts::RECORD_DEFAULTS[0]),
         ] {
             if !shortcut.is_empty() && shortcuts::parse(shortcut).is_none() {
                 *shortcut = default.into();
@@ -197,6 +211,8 @@ mod tests {
         assert!(c.settings.show_captures, "a config from before it existed");
         assert_eq!(c.settings.captures_position, "bottom");
         assert!(!c.settings.agent_access, "the user has to turn it on");
+        assert!(!c.settings.record_microphone, "and this, too");
+        assert!(c.settings.record_sound && c.settings.record_pointer);
         assert!(c.window.is_none() && c.last_area.is_none() && c.tools.is_null());
     }
 
@@ -226,6 +242,13 @@ mod tests {
         .sanitized();
         assert_eq!(same.capture_shortcut, "Ctrl+Alt+KeyJ");
         assert_eq!(same.repeat_shortcut, "", "one combination can't do both");
+
+        // Someone had the keys that recording was given later. Theirs stay as they are.
+        let before: Settings =
+            serde_json::from_str(r#"{"screenShortcut":"Ctrl+Shift+PrintScreen"}"#).unwrap();
+        let before = before.sanitized();
+        assert_eq!(before.screen_shortcut, shortcuts::RECORD_DEFAULTS[0]);
+        assert_eq!(before.record_shortcut, "");
     }
 
     #[test]

@@ -11,14 +11,13 @@ use std::sync::Once;
 use std::time::Instant;
 
 use windows::core::{w, PCWSTR};
-use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
 use windows::Win32::Graphics::Gdi::{
-    BeginPaint, BitBlt, CreateFontW, CreateSolidBrush, DeleteObject, DrawTextW, EndPaint, FillRect,
-    GetDC, IntersectClipRect, ReleaseDC, SelectClipRgn, SelectObject, SetBkMode, SetStretchBltMode,
-    SetTextColor, StretchBlt, UpdateWindow, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLORONCOLOR,
-    DEFAULT_CHARSET, DRAW_TEXT_FORMAT, DT_CALCRECT, DT_CENTER, DT_NOPREFIX, DT_SINGLELINE,
-    DT_VCENTER, FW_SEMIBOLD, HDC, HFONT, OUT_DEFAULT_PRECIS, PAINTSTRUCT, SRCCOPY, TRANSPARENT,
+    BeginPaint, BitBlt, DeleteObject, EndPaint, GetDC, IntersectClipRect, ReleaseDC, SelectClipRgn,
+    SelectObject, SetBkMode, SetStretchBltMode, SetTextColor, StretchBlt, UpdateWindow,
+    COLORONCOLOR, DT_CALCRECT, DT_CENTER, DT_VCENTER, FW_SEMIBOLD, HDC, HFONT, PAINTSTRUCT,
+    SRCCOPY, TRANSPARENT,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
@@ -38,6 +37,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::screen::{Dib, Snapshot};
 use super::select::{Point, Rect, Selection, Selector};
 use crate::error::AppResult;
+use crate::paint::{fill, fill_ring, font, text_out, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
 
 const CLASS: PCWSTR = w!("SnapterOverlay");
 const HINT: &str =
@@ -45,6 +45,16 @@ const HINT: &str =
 /// The user didn't press a key for this one, so it says where it comes from.
 const HINT_FOR_AGENT: &str =
     "An AI agent asks for a capture   \u{b7}   Drag: area   \u{b7}   Click: window   \u{b7}   Enter: whole screen   \u{b7}   Esc: cancel";
+const HINT_FOR_RECORDING: &str =
+    "Drag to record an area   \u{b7}   Click to record a window   \u{b7}   Enter: whole screen   \u{b7}   Esc: cancel";
+
+/// What the user picks for, which the hint at the top says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Purpose {
+    Capture,
+    Agent,
+    Recording,
+}
 
 // Sizes at 100% scaling.
 const FRAME: f64 = 2.0;
@@ -57,24 +67,24 @@ const CELL: f64 = 7.0;
 /// Pixels across the magnifier. Odd, so the pointer's pixel is in the middle.
 const CELLS: i32 = 17;
 
-const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
-}
-const ACCENT: COLORREF = rgb(0x8f, 0x74, 0xff);
-const PANEL: COLORREF = rgb(0x20, 0x1c, 0x2b);
-const PANEL_EDGE: COLORREF = rgb(0x5a, 0x52, 0x70);
-const PANEL_TEXT: COLORREF = rgb(0xff, 0xff, 0xff);
-
 /// Shows `shot` over the screens until the user picks something. None: they changed their mind.
-/// `asked` is when the user asked for the capture, or an AI agent did (`for_agent`).
-pub fn select(shot: Rc<Snapshot>, asked: Instant, for_agent: bool) -> AppResult<Option<Selection>> {
+/// `asked` is when that was wanted.
+pub fn select(
+    shot: Rc<Snapshot>,
+    asked: Instant,
+    purpose: Purpose,
+) -> AppResult<Option<Selection>> {
     let selector = Selector::new(
         shot.bounds,
         shot.monitors.clone(),
         shot.windows.clone(),
         shot.pointer,
     );
-    let hint = if for_agent { HINT_FOR_AGENT } else { HINT };
+    let hint = match purpose {
+        Purpose::Capture => HINT,
+        Purpose::Agent => HINT_FOR_AGENT,
+        Purpose::Recording => HINT_FOR_RECORDING,
+    };
     let canvas = Canvas::new(shot.clone(), hint)?;
     let look = Look::of(&selector, shot.bounds, &canvas);
     // Drawn before the window shows, so it never flashes empty.
@@ -322,19 +332,27 @@ impl Window {
         unsafe {
             let _ = ShowWindow(self.0, SW_SHOW);
             let _ = UpdateWindow(self.0);
-            if !SetForegroundWindow(self.0).as_bool() || GetForegroundWindow() != self.0 {
-                // Windows doesn't let every program take the keyboard. Joined to the program
-                // that has it, we may, and Esc must work here.
-                let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
-                let own = GetCurrentThreadId();
-                if front != 0 && front != own && AttachThreadInput(own, front, true).as_bool() {
-                    let _ = BringWindowToTop(self.0);
-                    let _ = SetForegroundWindow(self.0);
-                    let _ = AttachThreadInput(own, front, false);
-                }
-            }
-            let _ = SetFocus(Some(self.0));
         }
+        take_keyboard(self.0);
+    }
+}
+
+/// Brings a window of this thread to the front, with the keyboard.
+pub fn take_keyboard(window: HWND) {
+    // SAFETY: calls on our own window.
+    unsafe {
+        if !SetForegroundWindow(window).as_bool() || GetForegroundWindow() != window {
+            // Windows doesn't let every program take the keyboard. Joined to the program that has
+            // it, we may, and Esc must work here.
+            let front = GetWindowThreadProcessId(GetForegroundWindow(), None);
+            let own = GetCurrentThreadId();
+            if front != 0 && front != own && AttachThreadInput(own, front, true).as_bool() {
+                let _ = BringWindowToTop(window);
+                let _ = SetForegroundWindow(window);
+                let _ = AttachThreadInput(own, front, false);
+            }
+        }
+        let _ = SetFocus(Some(window));
     }
 }
 
@@ -654,25 +672,7 @@ fn darken(from: &[u32], dim: &mut [u32], back: &mut [u32]) {
 
 impl Font {
     fn new(dc: HDC, size: i32, hint: &str) -> Self {
-        // SAFETY: plain values and a string that is part of the program.
-        let handle = unsafe {
-            CreateFontW(
-                -size,
-                0,
-                0,
-                0,
-                FW_SEMIBOLD.0 as i32,
-                0,
-                0,
-                0,
-                DEFAULT_CHARSET,
-                OUT_DEFAULT_PRECIS,
-                CLIP_DEFAULT_PRECIS,
-                CLEARTYPE_QUALITY,
-                0,
-                w!("Segoe UI"),
-            )
-        };
+        let handle = font(w!("Segoe UI"), size, FW_SEMIBOLD.0 as i32);
         // SAFETY: as in `with_font`.
         let hint_width = unsafe {
             let previous = SelectObject(dc, handle.into());
@@ -695,23 +695,6 @@ impl Drop for Font {
     }
 }
 
-/// Draws one line of text and returns how wide its rectangle is (with `DT_CALCRECT`, how wide
-/// the text is, without drawing it).
-fn text_out(dc: HDC, text: &str, area: Rect, format: DRAW_TEXT_FORMAT) -> i32 {
-    let mut text: Vec<u16> = text.encode_utf16().collect();
-    let mut rect = to_win(area);
-    // SAFETY: the text and the rectangle outlive the call.
-    unsafe {
-        DrawTextW(
-            dc,
-            &mut text,
-            &mut rect,
-            format | DT_SINGLELINE | DT_NOPREFIX,
-        )
-    };
-    rect.right - rect.left
-}
-
 /// Copies `area` from the same place on another bitmap.
 fn copy(to: HDC, area: Rect, from: HDC) {
     if area.is_empty() {
@@ -731,41 +714,6 @@ fn copy(to: HDC, area: Rect, from: HDC) {
             SRCCOPY,
         )
     };
-}
-
-fn fill(dc: HDC, area: Rect, color: COLORREF) {
-    if area.is_empty() {
-        return;
-    }
-    // SAFETY: the brush is made and deleted here.
-    unsafe {
-        let brush = CreateSolidBrush(color);
-        FillRect(dc, &to_win(area), brush);
-        let _ = DeleteObject(brush.into());
-    }
-}
-
-/// Fills the edge of `area`, `width` pixels wide.
-fn fill_ring(dc: HDC, area: Rect, width: i32, color: COLORREF) {
-    let Rect {
-        x,
-        y,
-        width: w,
-        height: h,
-    } = area;
-    fill(dc, Rect::new(x, y, w, width), color);
-    fill(dc, Rect::new(x, area.bottom() - width, w, width), color);
-    fill(dc, Rect::new(x, y, width, h), color);
-    fill(dc, Rect::new(area.right() - width, y, width, h), color);
-}
-
-fn to_win(r: Rect) -> RECT {
-    RECT {
-        left: r.x,
-        top: r.y,
-        right: r.right(),
-        bottom: r.bottom(),
-    }
 }
 
 #[cfg(test)]

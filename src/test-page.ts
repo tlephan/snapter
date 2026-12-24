@@ -87,10 +87,52 @@ export const pixels = (width: number, height: number) => ({ width, height, data:
 /** Size of the canvas on the page. An image that fits is shown in its middle, at 100%. */
 export const VIEW = { w: 1000, h: 800 };
 
+/** The video of an open recording. happy-dom plays none. */
+export interface FakeVideo {
+  paused: boolean;
+  /** In seconds, as in the browser. */
+  currentTime: number;
+  seeking: boolean;
+  videoWidth: number;
+  videoHeight: number;
+  /** Whether it can be played. */
+  works: boolean;
+  /** Tells the page that something happened to it. */
+  send: (type: string) => void;
+}
+
+function fakeVideo(): FakeVideo {
+  const el = document.getElementById("video") as HTMLVideoElement;
+  const send = (type: string) => void el.dispatchEvent(new Event(type));
+  const video: FakeVideo = { paused: true, currentTime: 0, seeking: false, videoWidth: 400, videoHeight: 200, works: true, send };
+  const same = (name: keyof FakeVideo) => ({ configurable: true, get: () => video[name], set: (v: never) => void ((video[name] as unknown) = v) });
+  const names = ["paused", "currentTime", "seeking", "videoWidth", "videoHeight"] as const;
+  Object.defineProperties(el, {
+    ...Object.fromEntries(names.map((name) => [name, same(name)])),
+    play: {
+      value: async () => {
+        if (!video.works) throw new Error("no video");
+        video.paused = false;
+        send("play");
+      },
+    },
+    pause: {
+      value: () => {
+        if (video.paused) return;
+        video.paused = true;
+        send("pause");
+      },
+    },
+    load: { value: () => send("error") },
+  });
+  return video;
+}
+
 export interface Page {
   /** What was drawn on the canvas of the editor. */
   canvas: FakeContext;
   size: { w: number; h: number };
+  video: FakeVideo;
   /** Draws the next frame, if one was asked for. */
   frame: () => void;
   /** Tells the page that the canvas has another size. */
@@ -147,7 +189,7 @@ export function openPage(): Page {
   vi.stubGlobal("requestAnimationFrame", (f: () => void) => ((next = f), 1));
   vi.stubGlobal("cancelAnimationFrame", () => (next = null));
   for (const popover of document.querySelectorAll<HTMLElement>("[popover]")) popover.hidePopover = vi.fn();
-  return { canvas, size, frame: () => next?.(), resized: () => resized() };
+  return { canvas, size, video: fakeVideo(), frame: () => next?.(), resized: () => resized() };
 }
 
 /** Lets everything that waits for a promise go on. */

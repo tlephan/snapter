@@ -1,7 +1,8 @@
 // Ties the window together: the toolbar, the panel, the captures, and the editor between them.
 
 import { listen } from "@tauri-apps/api/event";
-import { api, errorText } from "./api";
+import { api, errorText, videoUrl } from "./api";
+import { cutsToJson, type Cuts } from "./cuts";
 import { Editor, closeImages } from "./editor";
 import { Filmstrip } from "./filmstrip";
 import { icon, lineSample } from "./icons";
@@ -19,11 +20,12 @@ import {
   type Fill,
   type LineStyle,
 } from "./model";
+import { FRAME, Player } from "./player";
 import { flatten, thumbnail, type Images } from "./render";
 import { Saver } from "./saver";
 import { SettingsDialog } from "./settings";
 import { shortcutLabel } from "./shortcuts";
-import { shortDate } from "./time";
+import { duration, shortDate } from "./time";
 import { LINE_STYLES, PALETTE, TOOLS, parseStyles, type ToolName } from "./tools";
 import type {
   Bootstrap,
@@ -40,11 +42,16 @@ import type {
 import { byId, onChoice, setChoice, toast } from "./ui";
 
 /** What `saver.ts` needs to save a capture's edits, also after another one was opened. */
-interface Edits {
+interface Drawn {
   doc: Doc;
   images: Images;
   size: { w: number; h: number };
 }
+/** The same for a recording. */
+interface Cut {
+  cuts: Cuts;
+}
+type Edits = Drawn | Cut;
 
 const SIZE_LABELS: Record<DrawnType, string> = {
   arrow: "Width",
@@ -62,6 +69,7 @@ const GONE = "This capture is no longer in the library";
 
 export class App {
   private editor!: Editor;
+  private player!: Player;
   private strip!: Filmstrip;
   private dialog!: SettingsDialog;
   private settings!: Settings;
@@ -69,6 +77,8 @@ export class App {
   /** Counts openings, so one that is overtaken by the next stops. */
   private turn = 0;
   private toolsTimer = 0;
+  /** A recording is being copied or saved. */
+  private isExporting = false;
   /** Shows that there are more colors, and the chosen one if it isn't in the palette. */
   private readonly customColor = document.createElement("button");
 
@@ -86,6 +96,11 @@ export class App {
       listen<Captured>("capture:new", (e) => void started.then(() => this.onCaptured(e.payload))),
       listen<Stored>("capture:stored", (e) => void started.then(() => this.onStored(e.payload))),
       listen<DrawRequest>("agent:draw", (e) => void started.then(() => this.drawForAgent(e.payload))),
+      listen<Settings>("settings:changed", (e) => void started.then(() => this.dialog.update(e.payload))),
+      listen<boolean>("recording:active", (e) => void started.then(() => this.showRecording(e.payload))),
+      listen<string>("recording:failed", (e) => void toast(`The recording failed: ${e.payload}`, { kind: "error" })),
+      listen<number>("recording:progress", (e) => this.say(`Leaving out what you cut: ${e.payload}%`)),
+      listen("app:hidden", () => void started.then(() => this.player.pause())),
       listen("app:quit-requested", () => void this.quit()),
     ]);
 
@@ -103,6 +118,11 @@ export class App {
       onEdit: () => this.onEdit(),
       onChange: () => this.showState(),
       onStyles: () => this.keepStyles(),
+    });
+    this.player = new Player({
+      onEdit: () => this.onCut(),
+      onChange: () => this.showState(),
+      onError: () => toast("This recording can't be played. Its file may be damaged or gone.", { kind: "error" }),
     });
     this.strip = new Filmstrip(byId("shots"), {
       onOpen: (id) => {
@@ -141,26 +161,31 @@ export class App {
 
   private onStored({ id, copied, error }: Stored): void {
     if (id) this.strip.refresh(id);
-    if (error) toast(id ? `The capture had a problem: ${error}` : `The capture failed: ${error}`, { kind: "error" });
+    const what = id && this.strip.info(id)?.duration != null ? "recording" : "capture";
+    if (error) toast(id ? `The ${what} had a problem: ${error}` : `The capture failed: ${error}`, { kind: "error" });
     else if (copied) this.say("Copied to the clipboard");
   }
 
   private async open(id: string, isNew = false): Promise<void> {
     if (id === this.openId) return;
     const turn = ++this.turn;
+    this.player.pause();
     // What is being typed on the one before belongs to it.
     this.editor.endTyping();
     const saving = this.saver.flush();
     try {
       // A new capture has no edits, and must not wait for the ones of another.
       if (!isNew) await saving;
+      const length = this.strip.info(id)?.duration ?? null;
+      if (length !== null) return await this.openRecording(id, length, turn, isNew);
       const [pixels, json] = await Promise.all([api.loadImage(id), isNew ? null : api.loadEdits(id)]);
       const image = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
       // Edits that couldn't be saved yet are newer than the file.
-      const doc = this.saver.peek(id)?.doc ?? parseDoc(json, { w: pixels.width, h: pixels.height });
+      const doc = this.unsavedDoc(id) ?? parseDoc(json, { w: pixels.width, h: pixels.height });
       const images = { image, pictures: await this.loadPictures(id, doc) };
       if (turn !== this.turn) return closeImages(images);
       this.openId = id;
+      this.player.close();
       this.editor.open(pixels, images, doc);
       this.strip.select(id);
       this.showState();
@@ -169,6 +194,23 @@ export class App {
       if (errorText(err) === GONE) this.forget(id);
       toast(`Couldn't open the capture: ${errorText(err)}`, { kind: "error" });
     }
+  }
+
+  private async openRecording(id: string, length: number, turn: number, isNew: boolean): Promise<void> {
+    const unsaved = this.saver.peek(id);
+    const json = unsaved && "cuts" in unsaved ? cutsToJson(unsaved.cuts) : isNew ? null : await api.loadEdits(id);
+    if (turn !== this.turn) return;
+    this.openId = id;
+    this.editor.close();
+    this.player.open(videoUrl(id), length, json);
+    this.strip.select(id);
+    this.showState();
+  }
+
+  /** What is drawn on a capture and isn't on the disk yet. */
+  private unsavedDoc(id: string): Doc | undefined {
+    const unsaved = this.saver.peek(id);
+    return unsaved && "doc" in unsaved ? unsaved.doc : undefined;
   }
 
   /** The pictures on a canvas. One that can't be loaded is left out: the rest still shows. */
@@ -189,10 +231,7 @@ export class App {
 
   private async newCanvas(): Promise<void> {
     try {
-      const info = await api.newCanvas();
-      this.strip.add(info, true);
-      this.expandStrip(false);
-      await this.open(info.id, true);
+      await this.openNew(await api.newCanvas());
       // The panel then says what to do with it, and a pasted picture can be moved.
       this.editor.setTool("select");
     } catch (err) {
@@ -226,11 +265,20 @@ export class App {
     this.openId = null;
     this.strip.select(null);
     this.editor.close();
+    this.player.close();
     if (next) void this.open(next);
+  }
+
+  /** Starts a recording, or ends the one there is. */
+  private record(): void {
+    this.editor.endTyping();
+    this.player.pause();
+    void api.recordVideo();
   }
 
   private capture(mode: CaptureMode, delay = 0): void {
     this.editor.endTyping();
+    this.player.pause();
     void api.capture(mode, delay);
   }
 
@@ -242,7 +290,13 @@ export class App {
     this.saver.change(this.openId, { doc: this.editor.doc, images, size: this.editor.imageSize });
   }
 
-  private async saveEdits(id: string, { doc, images, size }: Edits): Promise<void> {
+  private onCut(): void {
+    if (this.openId) this.saver.change(this.openId, { cuts: this.player.cuts });
+  }
+
+  private async saveEdits(id: string, edits: Edits): Promise<void> {
+    if ("cuts" in edits) return api.saveEdits(id, cutsToJson(edits.cuts));
+    const { doc, images, size } = edits;
     let preview: Pixels | null = null;
     try {
       // Now: once another capture is open, this one's images are let go.
@@ -283,6 +337,7 @@ export class App {
   /* ---------------------------------------------------------------- results */
 
   private async copy(): Promise<void> {
+    if (this.player.isOpen) return this.export("copy");
     const image = this.editor.render();
     if (!image) return;
     try {
@@ -294,14 +349,56 @@ export class App {
   }
 
   private async save(): Promise<void> {
+    if (this.player.isOpen) return this.export("save");
     const image = this.editor.render();
     if (!image || !this.openId) return;
     try {
-      const name = await api.saveImage(this.openId, image);
-      if (name) toast(`Saved ${name}`, { action: "Show in folder", onAction: () => void api.showSavedFile(), duration: 6000 });
+      this.onSaved(await api.saveImage(this.openId, image));
     } catch (err) {
       toast(`Couldn't save: ${errorText(err)}`, { kind: "error" });
     }
+  }
+
+  private onSaved(name: string | null): void {
+    if (name) toast(`Saved ${name}`, { action: "Show in folder", onAction: () => void api.showSavedFile(), duration: 6000 });
+  }
+
+  /** Copies or saves the open recording. With cuts, a new file has to be made, which takes a while. */
+  private async export(to: "copy" | "save"): Promise<void> {
+    const { openId, player } = this;
+    if (!openId || this.isExporting) return;
+    this.isExporting = true;
+    this.showState();
+    try {
+      if (to === "save") this.onSaved(await api.saveRecording(openId, player.keep));
+      else {
+        await api.copyRecording(openId, player.keep);
+        this.say("Copied to the clipboard");
+      }
+    } catch (err) {
+      toast(`Couldn't ${to}: ${errorText(err)}`, { kind: "error" });
+    } finally {
+      this.isExporting = false;
+      this.showState();
+    }
+  }
+
+  /** Makes a capture of what the open recording shows now. */
+  private async takeFrame(): Promise<void> {
+    this.player.pause();
+    const picture = this.player.picture();
+    if (!picture) return;
+    try {
+      await this.openNew(await api.importImage(picture));
+    } catch (err) {
+      toast(`Couldn't make a picture: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
+  private async openNew(info: CaptureInfo): Promise<void> {
+    this.strip.add(info, true);
+    this.expandStrip(false);
+    await this.open(info.id, true);
   }
 
   /** An AI agent asked for a capture, and the user allows that. */
@@ -320,7 +417,7 @@ export class App {
     // Its last edits may be on their way to the disk. Those that can't be saved are still here.
     await this.saver.flush();
     const [pixels, json] = await Promise.all([api.loadImage(id, true), api.loadEdits(id)]);
-    const unsaved = this.saver.peek(id)?.doc;
+    const unsaved = this.unsavedDoc(id);
     const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
     if (!unsaved && !isComplete(json, doc)) {
       throw new Error("Some of what the user drew on this capture can't be read, so it may show what they hid.");
@@ -337,10 +434,7 @@ export class App {
   /** Adds a picture from a file or the clipboard as a new capture. */
   private async importPicture(file: Blob): Promise<void> {
     try {
-      const info: CaptureInfo = await api.importImage(await readPicture(file));
-      this.strip.add(info, true);
-      this.expandStrip(false);
-      await this.open(info.id, true);
+      await this.openNew(await api.importImage(await readPicture(file)));
     } catch (err) {
       this.onPictureError(err);
     }
@@ -447,6 +541,13 @@ export class App {
     byId("btn-front").addEventListener("click", () => this.editor.restackSelected("front"));
     byId("btn-back").addEventListener("click", () => this.editor.restackSelected("back"));
     byId("btn-delete-item").addEventListener("click", () => this.editor.deleteSelected());
+    const click = (id: string, f: () => void) => byId(id).addEventListener("click", f);
+    click("btn-part-start", () => this.player.setEdge("from"));
+    click("btn-part-end", () => this.player.setEdge("to"));
+    click("btn-cut-out", () => this.player.cutOut());
+    click("btn-keep-only", () => this.player.keepOnly());
+    click("btn-restore", () => this.player.restore());
+    click("btn-frame", () => void this.takeFrame());
     // A press on the panel must not end the text that is being typed: the color is for it.
     byId("panel").addEventListener("pointerdown", (e) => {
       const target = e.target as HTMLElement;
@@ -494,11 +595,13 @@ export class App {
   private wire(): void {
     const click = (id: string, f: () => void) => byId(id).addEventListener("click", f);
     click("btn-capture", () => this.capture("area"));
+    click("btn-record", () => this.record());
     click("btn-canvas", () => void this.newCanvas());
     click("btn-empty-capture", () => this.capture("area"));
+    click("btn-empty-record", () => this.record());
     click("btn-empty-open", () => byId("file").click());
-    click("btn-undo", () => this.editor.undo());
-    click("btn-redo", () => this.editor.redo());
+    click("btn-undo", () => this.undo());
+    click("btn-redo", () => this.redo());
     click("btn-copy", () => void this.copy());
     click("btn-save", () => void this.save());
     click("btn-settings", () => this.dialog.open());
@@ -528,6 +631,7 @@ export class App {
       if (!button) return;
       menu.hidePopover();
       if (button.dataset.mode) this.capture(button.dataset.mode as CaptureMode, Number(button.dataset.delay ?? 0));
+      else if (button.id === "menu-record") this.record();
       else if (button.id === "menu-canvas") void this.newCanvas();
       else if (button.id === "menu-open") byId("file").click();
       else void this.pasteFromMenu();
@@ -561,6 +665,16 @@ export class App {
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.editor.readTheme());
   }
 
+  private undo(): void {
+    if (this.player.isOpen) this.player.undo();
+    else this.editor.undo();
+  }
+
+  private redo(): void {
+    if (this.player.isOpen) this.player.redo();
+    else this.editor.redo();
+  }
+
   /* ---------------------------------------------------------------- keys */
 
   private onKey(e: KeyboardEvent): void {
@@ -575,8 +689,8 @@ export class App {
     const { editor } = this;
     // By position for Z and Y would be wrong on other layouts, so by letter.
     const actions: Record<string, () => void> = {
-      z: () => (e.shiftKey ? editor.redo() : editor.undo()),
-      y: () => editor.redo(),
+      z: () => (e.shiftKey ? this.redo() : this.undo()),
+      y: () => this.redo(),
       c: () => void this.copy(),
       s: () => void this.save(),
       o: () => byId("file").click(),
@@ -609,9 +723,11 @@ export class App {
     const onButton = (e.target as Element).closest("button, input, [popover]") !== null;
     if (e.key === "Escape") {
       if (byId("strip").classList.contains("expanded")) this.expandStrip(false);
+      else if (this.player.isOpen) this.player.selectAll();
       else editor.escape();
       return true;
     }
+    if (this.player.isOpen) return !(onButton && e.code === "Space") && this.onPlayerKey(e);
     if (e.key === "Enter" && editor.cropSize && !onButton) {
       editor.endCrop(true);
       return true;
@@ -639,6 +755,30 @@ export class App {
     const tool = TOOLS.find((t) => t.key === e.key.toLowerCase());
     if (tool) this.pickTool(tool.name);
     return tool !== undefined;
+  }
+
+  private onPlayerKey(e: KeyboardEvent): boolean {
+    // Not what is out of sight, under all captures.
+    if (byId("strip").classList.contains("expanded")) return false;
+    const { player } = this;
+    const step = e.shiftKey ? 1000 : FRAME;
+    const actions: Record<string, () => void> = {
+      " ": () => {
+        // Held down, it would start and stop.
+        if (!e.repeat) player.toggle();
+      },
+      arrowleft: () => player.step(-step),
+      arrowright: () => player.step(step),
+      home: () => player.step(-Infinity),
+      end: () => player.step(Infinity),
+      i: () => player.setEdge("from"),
+      o: () => player.setEdge("to"),
+      delete: () => player.cutOut(),
+      backspace: () => player.cutOut(),
+    };
+    const action = actions[e.key.toLowerCase()];
+    action?.();
+    return action !== undefined;
   }
 
   private pickTool(tool: ToolName): void {
@@ -680,11 +820,28 @@ export class App {
     byId("empty-shortcut").hidden = !works(captureShortcut);
     const hint = works(captureShortcut) ? ` (${shortcutLabel(captureShortcut)} in any app)` : "";
     byId("btn-capture").title = `Capture an area, a window or a screen${hint}`;
+    this.showRecording(this.isRecording);
+  }
+
+  private isRecording = false;
+
+  /** The button that starts a recording also ends it. */
+  private showRecording(on: boolean): void {
+    this.isRecording = on;
+    const shortcut = byId("menu-record").querySelector("kbd")!;
+    const hint = shortcut.hidden ? "" : ` (${shortcut.textContent} in any app)`;
+    const button = byId("btn-record");
+    button.innerHTML = `${icon(on ? "stop" : "record")}<span>${on ? "Stop" : "Record"}</span>`;
+    button.title = `${on ? "Stop the recording" : "Record an area, a window or a screen as a video"}${hint}`;
+    button.classList.toggle("recording", on);
   }
 
   private expandStrip(expanded: boolean): void {
     if (expanded === byId("strip").classList.contains("expanded")) return;
-    if (expanded) this.editor.endTyping();
+    if (expanded) {
+      this.editor.endTyping();
+      this.player.pause();
+    }
     byId("strip").classList.toggle("expanded", expanded);
     byId("btn-all").setAttribute("aria-expanded", String(expanded));
     // Both ways: where the one is scrolled to is somewhere else in the other.
@@ -725,13 +882,19 @@ export class App {
     const { editor } = this;
     if (!editor || !this.strip) return;
     const { isOpen, tool } = editor;
-    byId("empty").hidden = isOpen || !this.strip.isEmpty;
-    byId("panel").hidden = !isOpen;
+    const { player } = this;
+    const isAny = isOpen || player.isOpen;
+    byId("empty").hidden = isAny || !this.strip.isEmpty;
+    byId("panel").hidden = !isAny;
     byId("btn-row").hidden = this.strip.isEmpty;
-    byId<HTMLButtonElement>("btn-undo").disabled = !editor.canUndo;
-    byId<HTMLButtonElement>("btn-redo").disabled = !editor.canRedo;
-    for (const id of ["btn-copy", "btn-save", "btn-zoom", "btn-zoom-in", "btn-zoom-out", "btn-fit"]) {
-      byId<HTMLButtonElement>(id).disabled = !isOpen;
+    byId<HTMLButtonElement>("btn-undo").disabled = !(player.isOpen ? player : editor).canUndo;
+    byId<HTMLButtonElement>("btn-redo").disabled = !(player.isOpen ? player : editor).canRedo;
+    for (const id of ["btn-zoom", "btn-zoom-in", "btn-zoom-out", "btn-fit"]) byId<HTMLButtonElement>(id).disabled = !isOpen;
+    const [thing, format] = player.isOpen ? ["video without what is cut out", "MP4"] : ["picture with everything on it", "PNG or JPEG"];
+    for (const [id, title] of [["btn-copy", `Copy the ${thing} (Ctrl+C)`], ["btn-save", `Save as ${format} (Ctrl+S)`]] as const) {
+      const button = byId<HTMLButtonElement>(id);
+      button.disabled = !isAny || this.isExporting;
+      button.title = title;
     }
     for (const button of document.querySelectorAll<HTMLButtonElement>(".tool")) {
       button.disabled = !isOpen;
@@ -742,13 +905,31 @@ export class App {
     const crop = editor.cropSize;
     byId("crop-bar").hidden = !crop;
     if (crop) byId("crop-size").textContent = `${crop.w} × ${crop.h}`;
+    byId("panel-recording").hidden = !player.isOpen;
+    const isFresh = byId("status").classList.contains("fresh");
     if (!isOpen) {
-      byId("status").textContent = "";
+      if (!isFresh || !isAny) byId("status").textContent = player.isOpen ? duration(player.keptLength, true) : "";
+      if (player.isOpen) this.showRecordingPanel();
       return;
     }
     const { w, h } = editor.outputSize;
-    if (!byId("status").classList.contains("fresh")) byId("status").textContent = `${w} × ${h}`;
+    if (!isFresh) byId("status").textContent = `${w} × ${h}`;
     this.showPanel();
+  }
+
+  private showRecordingPanel(): void {
+    const { player } = this;
+    const info = this.openId ? this.strip.info(this.openId) : undefined;
+    byId("panel-info").hidden = false;
+    byId("panel-style").hidden = true;
+    byId("info-title").textContent = info?.title || "Recording";
+    byId("info-details").textContent = info ? `${info.width} × ${info.height}, ${shortDate(info.created)}` : "";
+    byId("info-hint").textContent = "Drag the two handles below the video, or press I and O while it plays. Then cut that part out, or keep only that.";
+    const { from, to } = player.selection;
+    byId("part-length").textContent = duration(to - from, true);
+    byId<HTMLButtonElement>("btn-cut-out").disabled = !player.canCutOut;
+    byId<HTMLButtonElement>("btn-keep-only").disabled = !player.canKeepOnly;
+    byId<HTMLButtonElement>("btn-restore").disabled = player.cuts.length === 0;
   }
 
   private showPanel(): void {

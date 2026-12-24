@@ -6,9 +6,10 @@ use std::time::Duration;
 
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::capture::{self, Mode};
+use crate::record;
 use crate::reveal_main_window;
 
 pub const EVENT_QUIT_REQUESTED: &str = "app:quit-requested";
@@ -16,10 +17,17 @@ pub const EVENT_QUIT_REQUESTED: &str = "app:quit-requested";
 const MENU_AREA: &str = "area";
 const MENU_SCREEN: &str = "screen";
 const MENU_REPEAT: &str = "repeat";
+const MENU_RECORD: &str = "record";
 /// Followed by the number of seconds.
 const MENU_DELAYED: &str = "delayed-";
 const MENU_OPEN: &str = "open";
 const MENU_QUIT: &str = "quit";
+
+const TRAY: &str = "main";
+const TOOLTIP: &str = "Snapter";
+const TOOLTIP_RECORDING: &str = "Snapter is recording";
+const RECORD: &str = "Record a video";
+const STOP_RECORDING: &str = "Stop recording";
 
 /// Seconds to open a menu or get a window ready. The *Capture* menu in `index.html` has the same.
 const DELAYS: [u64; 3] = [3, 5, 10];
@@ -40,19 +48,25 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &format!("Capture in {seconds} seconds"),
         )?)?;
     }
+    let record = item(MENU_RECORD, RECORD)?;
     menu.append_items(&[
+        &PredefinedMenuItem::separator(app)?,
+        &record,
         &PredefinedMenuItem::separator(app)?,
         &item(MENU_OPEN, "Open Snapter")?,
         &item(MENU_QUIT, "Quit")?,
     ])?;
 
-    let mut builder = TrayIconBuilder::with_id("main")
-        .tooltip("Snapter")
+    app.manage(RecordItem(record));
+
+    let mut builder = TrayIconBuilder::with_id(TRAY)
+        .tooltip(TOOLTIP)
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => reveal_main_window(app),
             MENU_QUIT => request_quit(app),
+            MENU_RECORD => record::toggle(app, true),
             other => {
                 if let Some((mode, delay)) = capture_of(other) {
                     capture::start(app, capture::Request::from_app(mode, delay));
@@ -74,6 +88,22 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
     Ok(())
+}
+
+/// The menu item that starts and ends a recording.
+struct RecordItem(MenuItem<Wry>);
+
+/// Says whether there is a recording. The menu can end it, also when the bar is out of sight.
+pub fn show_recording(app: &AppHandle, on: bool) {
+    let result = app
+        .try_state::<RecordItem>()
+        .map(|item| item.0.set_text(if on { STOP_RECORDING } else { RECORD }));
+    if let Some(Err(err)) = result {
+        log::warn!("could not change the tray menu: {err}");
+    }
+    if let Some(tray) = app.tray_by_id(TRAY) {
+        let _ = tray.set_tooltip(Some(if on { TOOLTIP_RECORDING } else { TOOLTIP }));
+    }
 }
 
 /// What a menu item captures, and after which delay, if it is one that does.
@@ -157,7 +187,7 @@ mod tests {
             capture_of("delayed-5"),
             Some((Mode::Area, Duration::from_secs(5)))
         );
-        for other in [MENU_OPEN, MENU_QUIT, "delayed-", ""] {
+        for other in [MENU_OPEN, MENU_QUIT, MENU_RECORD, "delayed-", ""] {
             assert_eq!(capture_of(other), None, "{other}");
         }
     }

@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
 import type { Item } from "./model";
-import { VIEW, openPage, settle } from "./test-page";
+import { VIEW, openPage, settle, type Page } from "./test-page";
 import type { CaptureInfo, Settings } from "./types";
 import { byId } from "./ui";
 
@@ -29,9 +29,13 @@ const settings: Settings = {
   captureShortcut: "PrintScreen",
   screenShortcut: "Ctrl+PrintScreen",
   repeatShortcut: "",
+  recordShortcut: "",
   openEditor: true,
   autoCopy: true,
   includePointer: false,
+  recordSound: true,
+  recordMicrophone: false,
+  recordPointer: true,
   showCaptures: true,
   capturesPosition: "bottom",
   closeToTray: true,
@@ -45,6 +49,7 @@ const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => 
   height: 200,
   title: "",
   canvas: false,
+  duration: null,
   ...change,
 });
 const rect = { id: 1, type: "rect", x: 20, y: 20, w: 40, h: 40, color: "#112233", shadow: false, size: 10, fill: "solid", lineStyle: "solid" } as Item;
@@ -183,6 +188,7 @@ describe("starting", () => {
     await start({ settings: { theme: "dark" }, problems: { unavailableShortcuts: ["PrintScreen"] } });
     expect(document.documentElement.dataset.theme).toBe("dark");
     const keys = [...document.querySelectorAll<HTMLElement>("[data-shortcut]")].map((el) => [el.textContent, el.hidden]);
+    expect(keys.pop(), "recording is off, too").toEqual(["Off", true]);
     expect(keys).toEqual([["Print Screen", true], ["Ctrl+Print Screen", false], ["Off", true]]);
     expect(byId("btn-capture").title).toBe("Capture an area, a window or a screen");
     on("save_settings", ({ settings: wanted }) => ({ settings: wanted, unavailableShortcuts: [], printScreenTaken: false }));
@@ -859,5 +865,234 @@ describe("the keyboard", () => {
     const over = new Event("dragover", { bubbles: true, cancelable: true });
     document.body.dispatchEvent(over);
     expect(over.defaultPrevented).toBe(true);
+  });
+});
+
+describe("recordings", () => {
+  const LENGTH = 10_000;
+  const recording = (id = "r4", change: Partial<CaptureInfo> = {}) => capture(id, { duration: LENGTH, ...change });
+  let page: Page;
+  const title = (id: string) => byId(id).title;
+  const disabled = (...ids: string[]) => ids.map((id) => byId<HTMLButtonElement>(id).disabled);
+
+  beforeEach(() => {
+    page = openPage();
+    captures = [recording(), capture("c3")];
+  });
+
+  it("starts from the toolbar, the menu and the empty page, and the button then ends it", async () => {
+    captures = [];
+    await start({ settings: { recordShortcut: "Ctrl+Shift+PrintScreen" } });
+    await click("btn-record");
+    await click("menu-record");
+    await click("btn-empty-record");
+    expect(called("record_video")).toHaveLength(3);
+    expect(byId("menu-record").querySelector("kbd")!.textContent).toBe("Ctrl+Shift+Print Screen");
+    expect([byId("btn-record").textContent, title("btn-record")]).toEqual([
+      "Record", "Record an area, a window or a screen as a video (Ctrl+Shift+Print Screen in any app)",
+    ]);
+    await emit("recording:active", true);
+    expect([byId("btn-record").textContent, title("btn-record")]).toEqual(["Stop", "Stop the recording (Ctrl+Shift+Print Screen in any app)"]);
+    await emit("recording:active", false);
+    expect(byId("btn-record").textContent).toBe("Record");
+  });
+
+  it("opens in the player, and pictures in the editor", async () => {
+    await start();
+    expect(called("load_image"), "there is no picture to edit").toHaveLength(0);
+    expect(byId<HTMLVideoElement>("video").src).toBe("http://capture.localhost/video/r4");
+    expect(hidden("player", "panel", "panel-recording", "panel-info", "panel-style", "empty")).toEqual([false, false, false, false, true, true]);
+    expect([byId("info-title").textContent, byId("status").textContent]).toEqual(["Recording", "0:10.0"]);
+    expect(disabled("btn-copy", "btn-save", "btn-undo", "btn-fit", "btn-cut-out", "btn-restore")).toEqual([false, false, true, true, true, true]);
+    expect([title("btn-copy"), title("btn-save")]).toEqual(["Copy the video without what is cut out (Ctrl+C)", "Save as MP4 (Ctrl+S)"]);
+    await key({ key: "a" });
+    expect(tool(), "nothing can be drawn on it").toBeUndefined();
+
+    document.querySelector<HTMLElement>('[data-id="c3"] .shot-open')!.click();
+    await settle();
+    expect([current(), ...hidden("player", "panel-recording")]).toEqual(["c3", true, true]);
+    expect(title("btn-save")).toBe("Save as PNG or JPEG (Ctrl+S)");
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-open')!.click();
+    await settle();
+    expect([current(), ...hidden("player")]).toEqual(["r4", false]);
+  });
+
+  it("opens a new one at once, and tells what went wrong", async () => {
+    captures = [capture("c3")];
+    await start();
+    await emit("capture:new", { capture: recording("r5", { title: "Demo" }), open: true });
+    expect([current(), byId("info-title").textContent, called("load_edits").length]).toEqual(["r5", "Demo", 1]);
+    expect(called("show_window")).toHaveLength(1);
+    await emit("capture:stored", { id: "r5", copied: true, error: null });
+    expect(byId("status").textContent).toBe("Copied to the clipboard");
+    await emit("capture:stored", { id: "r5", copied: false, error: "The disk is full." });
+    await emit("recording:failed", "No encoder.");
+    page.video.send("error");
+    expect(toasts()).toEqual([
+      "The recording had a problem: The disk is full.", "The recording failed: No encoder.",
+      "This recording can't be played. Its file may be damaged or gone.",
+    ]);
+  });
+
+  it("is played and cut with the keyboard, and the cuts are saved", async () => {
+    await start();
+    await key({ key: " ", code: "Space" });
+    expect(page.video.paused).toBe(false);
+    await key({ key: " ", code: "Space", repeat: true });
+    expect(page.video.paused).toBe(false);
+    await key({ key: "ArrowRight", shiftKey: true });
+    await key({ key: "ArrowRight", shiftKey: true });
+    await key({ key: "i" });
+    expect([page.video.paused, page.video.currentTime]).toEqual([true, 2]);
+    await key({ key: "ArrowRight", shiftKey: true });
+    await key({ key: "ArrowRight" });
+    await key({ key: "ArrowLeft" });
+    await key({ key: "o" });
+    expect([byId("part-length").textContent, ...disabled("btn-cut-out", "btn-keep-only")]).toEqual(["0:01.0", false, false]);
+    await key({ key: "Delete" });
+    expect([byId("status").textContent, ...disabled("btn-undo", "btn-restore")]).toEqual(["0:09.0", false, false]);
+    await pause();
+    expect(called("save_edits").map((c) => c.args)).toEqual([{ id: "r4", json: '{"version":1,"cuts":[{"from":2000,"to":3000}]}' }]);
+    expect(called("save_thumb"), "its preview stays").toHaveLength(0);
+
+    await key({ key: "z", ctrlKey: true });
+    expect(byId("status").textContent).toBe("0:10.0");
+    await key({ key: "y", ctrlKey: true });
+    expect(byId("status").textContent).toBe("0:09.0");
+    await key({ key: "End" });
+    await key({ key: "i" });
+    await key({ key: "Home" });
+    expect(page.video.currentTime).toBe(0);
+    await key({ key: "Escape" });
+    await key({ key: "Backspace" });
+    expect(byId("status").textContent, "not all of it").toBe("0:09.0");
+    expect((await key({ key: "q" })).defaultPrevented).toBe(false);
+    const button = await key({ key: " ", code: "Space" }, byId("btn-play"));
+    expect(button.defaultPrevented, "the button gets it").toBe(false);
+  });
+
+  it("is cut with the buttons", async () => {
+    await start();
+    page.video.currentTime = 2;
+    await key({ key: "ArrowRight", shiftKey: true });
+    await click("btn-part-end");
+    await click("btn-keep-only");
+    expect(byId("status").textContent).toBe("0:01.0");
+    await click("btn-undo");
+    await click("btn-redo");
+    await click("btn-restore");
+    expect(byId("status").textContent).toBe("0:10.0");
+    await click("btn-part-start");
+    await click("btn-cut-out");
+    expect(byId("status").textContent).toBe("0:01.0");
+  });
+
+  it("opens with its cuts, also with those that aren't saved yet", async () => {
+    edits = { r4: '{"version":1,"cuts":[{"from":0,"to":4000}]}' };
+    const app = await start();
+    expect([byId("status").textContent, page.video.currentTime]).toEqual(["0:06.0", 4]);
+    fail("save_edits");
+    await click("btn-restore");
+    await pause();
+    document.querySelector<HTMLElement>('[data-id="c3"] .shot-open')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-open')!.click();
+    await settle();
+    expect(byId("status").textContent).toBe("0:10.0");
+    expect(app).toBeDefined();
+  });
+
+  it("copies and saves the parts that are kept, one at a time", async () => {
+    edits = { r4: '{"version":1,"cuts":[{"from":0,"to":4000}]}' };
+    await start();
+    let done = () => {};
+    on("copy_recording", () => new Promise<void>((resolve) => (done = resolve)));
+    await key({ key: "c", ctrlKey: true });
+    await key({ key: "c", ctrlKey: true });
+    expect(called("copy_recording").map((c) => c.args)).toEqual([{ id: "r4", keep: [[4000, LENGTH]] }]);
+    expect(disabled("btn-copy", "btn-save")).toEqual([true, true]);
+    await emit("recording:progress", 40);
+    expect(byId("status").textContent).toBe("Leaving out what you cut: 40%");
+    done();
+    await settle();
+    expect([byId("status").textContent, ...disabled("btn-copy")]).toEqual(["Copied to the clipboard", false]);
+
+    await click("btn-restore");
+    on("save_recording", () => "Demo.mp4");
+    await click("btn-save");
+    expect(called("save_recording")[0]!.args).toEqual({ id: "r4", keep: [] });
+    on("save_recording", () => null);
+    await click("btn-save");
+    fail("save_recording");
+    await click("btn-save");
+    fail("copy_recording", "no room");
+    await click("btn-copy");
+    expect(toasts()).toEqual(["Saved Demo.mp4", "Couldn't save: disk full", "Couldn't copy: no room"]);
+    expect(called("copy_image").length + called("save_image").length).toBe(0);
+  });
+
+  it("makes a capture of a frame", async () => {
+    await start();
+    on("import_image", () => capture("c5"));
+    page.video.videoWidth = 0;
+    await click("btn-frame");
+    expect(called("import_image"), "nothing is shown yet").toHaveLength(0);
+    page.video.videoWidth = 400;
+    await click("btn-frame");
+    expect(called("import_image")[0]!.headers).toMatchObject({ "x-width": "400", "x-height": "200" });
+    expect([current(), ...hidden("player")]).toEqual(["c5", true]);
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-open')!.click();
+    await settle();
+    fail("import_image");
+    await click("btn-frame");
+    expect(toasts()).toEqual(["Couldn't make a picture: disk full"]);
+  });
+
+  it("is silent while something else is done", async () => {
+    await start();
+    const play = async () => {
+      if (page.video.paused) await key({ key: " ", code: "Space" });
+      expect(page.video.paused).toBe(false);
+    };
+    for (const id of ["btn-capture", "btn-record", "btn-all"]) {
+      await play();
+      await click(id);
+      expect(page.video.paused, id).toBe(true);
+    }
+    expect((await key({ key: " ", code: "Space" })).defaultPrevented, "it is out of sight").toBe(false);
+    await key({ key: "Escape" });
+    await play();
+    await emit("app:hidden");
+    expect(page.video.paused).toBe(true);
+  });
+
+  it("is deleted like a capture, and doesn't open late", async () => {
+    await start();
+    const wait: ((json: null) => void)[] = [];
+    on("load_edits", () => new Promise((resolve) => wait.push(resolve)));
+    await emit("capture:new", { capture: capture("c6"), open: true });
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-open')!.click();
+    await settle();
+    await emit("capture:new", { capture: capture("c7"), open: true });
+    wait[0]!(null);
+    await settle();
+    expect([current(), ...hidden("player")]).toEqual(["c7", true]);
+    on("load_edits", () => null);
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-open')!.click();
+    await settle();
+    document.querySelector<HTMLElement>('[data-id="r4"] .shot-delete')!.click();
+    await settle();
+    expect(called("delete_capture")).toHaveLength(1);
+    expect([current(), ...hidden("player")]).toEqual(["c7", true]);
+  });
+
+  it("changes the settings that were chosen on its bar", async () => {
+    await start();
+    await emit("settings:changed", { ...settings, recordMicrophone: true });
+    const input = document.querySelector<HTMLInputElement>('[data-setting="recordMicrophone"]')!;
+    expect(input.checked).toBe(true);
+    input.click();
+    await settle();
+    expect(called("save_settings").at(-1)!.args).toMatchObject({ settings: { recordMicrophone: false } });
   });
 });

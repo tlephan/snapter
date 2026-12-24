@@ -11,6 +11,8 @@ export interface CaptureInfo {
   title: string;
   /** It started as a blank canvas: pasted pictures go onto it. */
   canvas: boolean;
+  /** How long the video is, in milliseconds. Null: it is a picture. */
+  duration: number | null;
 }
 
 /** `config.rs`: Settings */
@@ -19,9 +21,14 @@ export interface Settings {
   captureShortcut: string;
   screenShortcut: string;
   repeatShortcut: string;
+  recordShortcut: string;
   openEditor: boolean;
   autoCopy: boolean;
   includePointer: boolean;
+  /** What is in a recording: what the computer plays, the microphone, and the mouse pointer. */
+  recordSound: boolean;
+  recordMicrophone: boolean;
+  recordPointer: boolean;
   showCaptures: boolean;
   capturesPosition: "bottom" | "left";
   closeToTray: boolean;
@@ -29,7 +36,7 @@ export interface Settings {
   agentAccess: boolean;
 }
 
-export type ShortcutSetting = "captureShortcut" | "screenShortcut" | "repeatShortcut";
+export type ShortcutSetting = "captureShortcut" | "screenShortcut" | "repeatShortcut" | "recordShortcut";
 
 /** `commands.rs`: ShortcutProblems */
 export interface ShortcutProblems {

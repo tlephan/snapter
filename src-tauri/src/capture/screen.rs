@@ -12,14 +12,15 @@ use windows::Win32::Graphics::Dwm::{
 };
 use windows::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, EnumDisplayMonitors,
-    GdiFlush, GetDC, GetMonitorInfoW, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER,
-    BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO, SRCCOPY,
+    GdiFlush, GetDC, GetMonitorInfoW, GetObjectW, ReleaseDC, SelectObject, BITMAP, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP, HDC, HGDIOBJ, HMONITOR, MONITORINFO,
+    SRCCOPY,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
     DrawIconEx, EnumWindows, GetClassNameW, GetCursorInfo, GetCursorPos, GetIconInfo,
     GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW, IsIconic, IsWindowVisible,
-    CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GWL_EXSTYLE, ICONINFO, SM_CXVIRTUALSCREEN,
+    CURSORINFO, CURSOR_SHOWING, DI_NORMAL, GWL_EXSTYLE, HCURSOR, ICONINFO, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TRANSPARENT,
 };
 
@@ -164,25 +165,11 @@ impl Snapshot {
     /// million pixels, nearly all of it spent by Windows.
     pub fn take(bounds: Rect, include_pointer: bool) -> AppResult<Self> {
         let image = Dib::new(bounds.width, bounds.height)?;
-        // SAFETY: `None` is the whole desktop; its DC is released right after the copy.
-        unsafe {
-            let desktop = GetDC(None);
-            let copied = BitBlt(
-                image.dc(),
-                0,
-                0,
-                bounds.width,
-                bounds.height,
-                Some(desktop),
-                bounds.x,
-                bounds.y,
-                SRCCOPY,
-            );
-            ReleaseDC(None, desktop);
-            copied?;
-        }
+        copy_screens(&image, bounds)?;
         if include_pointer {
-            draw_pointer(&image, bounds);
+            if let Some(pointer) = Pointer::now(bounds) {
+                pointer.draw(&image);
+            }
         }
         Ok(Self {
             bounds,
@@ -216,45 +203,106 @@ fn pointer() -> Point {
     Point { x: at.x, y: at.y }
 }
 
-/// Screen copies come without the mouse pointer; this puts it in.
-fn draw_pointer(image: &Dib, bounds: Rect) {
-    let mut cursor = CURSORINFO {
-        cbSize: size_of::<CURSORINFO>() as u32,
-        ..Default::default()
-    };
-    let mut icon = ICONINFO::default();
-    // SAFETY: both structs outlive the calls. GetIconInfo makes two bitmaps that are ours to
-    // delete; the cursor itself is not.
+/// Copies what is on the screens in `area` to `image`, which is of that size.
+pub fn copy_screens(image: &Dib, area: Rect) -> AppResult<()> {
+    // SAFETY: `None` is the whole desktop; its DC is released right after the copy.
     unsafe {
-        if GetCursorInfo(&mut cursor).is_err()
-            || cursor.flags != CURSOR_SHOWING
-            || GetIconInfo(cursor.hCursor.into(), &mut icon).is_err()
-        {
-            return;
-        }
-        let _ = DeleteObject(icon.hbmMask.into());
-        let _ = DeleteObject(icon.hbmColor.into());
-        let x = cursor.ptScreenPos.x - bounds.x - icon.xHotspot as i32;
-        let y = cursor.ptScreenPos.y - bounds.y - icon.yHotspot as i32;
-        let _ = DrawIconEx(
+        let desktop = GetDC(None);
+        let copied = BitBlt(
             image.dc(),
-            x,
-            y,
-            cursor.hCursor.into(),
             0,
             0,
-            0,
-            None,
-            DI_NORMAL,
+            area.width,
+            area.height,
+            Some(desktop),
+            area.x,
+            area.y,
+            SRCCOPY,
         );
+        ReleaseDC(None, desktop);
+        Ok(copied?)
     }
 }
 
-fn from_win(r: RECT) -> Rect {
+/// The mouse pointer as it is shown. Pictures of the screen come without it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Pointer {
+    icon: HCURSOR,
+    /// Where its picture is, in the coordinates of the area asked for.
+    place: Rect,
+}
+
+impl Pointer {
+    /// The pointer relative to `area`. None: a program hides it, for example a game.
+    pub fn now(area: Rect) -> Option<Self> {
+        let mut cursor = CURSORINFO {
+            cbSize: size_of::<CURSORINFO>() as u32,
+            ..Default::default()
+        };
+        let mut icon = ICONINFO::default();
+        let mut mask = BITMAP::default();
+        // SAFETY: the structs outlive the calls and have the sizes given. GetIconInfo makes two
+        // bitmaps that are ours to delete; the cursor itself is not.
+        unsafe {
+            if GetCursorInfo(&mut cursor).is_err()
+                || cursor.flags != CURSOR_SHOWING
+                || GetIconInfo(cursor.hCursor.into(), &mut icon).is_err()
+            {
+                return None;
+            }
+            GetObjectW(
+                icon.hbmMask.into(),
+                size_of::<BITMAP>() as i32,
+                Some((&raw mut mask).cast()),
+            );
+            let _ = DeleteObject(icon.hbmMask.into());
+            let _ = DeleteObject(icon.hbmColor.into());
+        }
+        // Without colors, the mask has two pictures below each other.
+        let height = if icon.hbmColor.is_invalid() {
+            mask.bmHeight / 2
+        } else {
+            mask.bmHeight
+        };
+        Some(Self {
+            icon: cursor.hCursor,
+            place: Rect::new(
+                cursor.ptScreenPos.x - area.x - icon.xHotspot as i32,
+                cursor.ptScreenPos.y - area.y - icon.yHotspot as i32,
+                mask.bmWidth,
+                height,
+            ),
+        })
+    }
+
+    /// The part of the picture that `draw` changes.
+    pub fn covers(&self) -> Rect {
+        self.place
+    }
+
+    pub fn draw(&self, image: &Dib) {
+        // SAFETY: draws on our own bitmap. If the cursor is gone by now, nothing is drawn.
+        unsafe {
+            let _ = DrawIconEx(
+                image.dc(),
+                self.place.x,
+                self.place.y,
+                self.icon.into(),
+                0,
+                0,
+                0,
+                None,
+                DI_NORMAL,
+            );
+        }
+    }
+}
+
+pub fn from_win(r: RECT) -> Rect {
     Rect::new(r.left, r.top, r.right - r.left, r.bottom - r.top)
 }
 
-fn monitors() -> Vec<Monitor> {
+pub fn monitors() -> Vec<Monitor> {
     unsafe extern "system" fn add(monitor: HMONITOR, _: HDC, _: *mut RECT, list: LPARAM) -> BOOL {
         // SAFETY: `list` is the Vec below, which outlives EnumDisplayMonitors.
         let list = unsafe { &mut *(list.0 as *mut Vec<Monitor>) };
