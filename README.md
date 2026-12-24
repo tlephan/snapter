@@ -59,7 +59,7 @@ They work while Snapter is running, also when it is only in the tray. Turn on *S
 Change them or turn them off in *Settings*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E`, or `Ctrl+Shift+F9` / `F10` / `F11`.
 
 - **Windows opens its Snipping Tool with `Print Screen`** on many computers. Settings then says so, with a link to the Windows setting that turns it off.
-- **Other screenshot apps**, such as Snagit, can listen to `Print Screen` without Windows knowing. Then both react. Change the key in one of them.
+- **Other screenshot apps**, can listen to `Print Screen` without Windows knowing. Then both react. Change the key in one of them.
 
 ## Command line
 
