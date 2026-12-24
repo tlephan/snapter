@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.0 - 2026-12-25
+
 - **Captures on the left:** choose *Settings → All captures panel → Left side* to have your captures in a column beside the picture. The size and the zoom stay in a slim bar at the bottom. The arrow next to *All captures* hides the column and shows it again.
 - The Settings window is wider.
 
