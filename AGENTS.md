@@ -81,7 +81,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 ## Common tasks
 
 - **Version bump:** `package.json`, `package-lock.json` (both root entries), `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. The next build updates `src-tauri/Cargo.lock`; commit that too, or CI fails. In CHANGELOG.md, rename `## Unreleased` to `## <version> - <date>` and add a new, empty one. The landing page (`docs/index.html`) names no version: after the release build, copy the new installer over `docs/snapter_x64-setup.exe`, and correct the size on the page if it changed. Pushing `docs/` to `main` publishes it on GitHub Pages (`pages.yml`).
-- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) checks it, builds the installer and creates a draft release. Publishing it is up to the user.
+- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) runs the checks of `ci.yml` and builds the installer at the same time, then creates a draft release if both succeed. A run by hand on `main` in the week before makes it faster: it keeps the compiled dependencies. Publishing it is up to the user.
 - **App icons:** edit `app-icon.svg`, then run `npx tauri icon app-icon.svg`. Delete the generated `android/` and `ios/` folders.
 - **A tool, a setting, a command or a CLI option:** follow *Extending* in ARCHITECTURE.md.
 
