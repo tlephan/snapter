@@ -1,0 +1,561 @@
+//! Commands invoked from the UI via `invoke(...)`.
+//!
+//! Commands that encode images, read the library or write settings run on a thread meant for
+//! blocking work ([`blocking`]), not on the UI thread or the async runtime that delivers IPC.
+//! Images travel as raw bytes, with their size in headers: as JSON, each would be several times
+//! larger and slow to read.
+
+use std::path::{Path, PathBuf};
+use std::sync::PoisonError;
+use std::time::Duration;
+
+use serde::Serialize;
+use tauri::ipc::{InvokeBody, Request, Response};
+use tauri::{AppHandle, Manager, State, WebviewWindow};
+use tauri_plugin_autostart::ManagerExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::agent;
+use crate::capture::{self, Mode};
+use crate::clipboard;
+use crate::config::Settings;
+use crate::error::{AppError, AppResult};
+use crate::library::CaptureInfo;
+use crate::paths::write_atomic;
+use crate::pixels::Pixels;
+use crate::save_dialog;
+use crate::shortcuts;
+use crate::tray;
+use crate::window_state;
+use crate::{reveal_main_window, AppState, MAIN_WINDOW};
+
+/// Captures sent to the UI at a time.
+const PAGE: usize = 60;
+const JPEG_QUALITY: u8 = 92;
+const MAX_DELAY: u64 = 30;
+const MAX_TOOLS: usize = 64 * 1024;
+/// Width and height of a blank canvas.
+const CANVAS: (u32, u32) = (1920, 1080);
+
+/// Runs `f` with the app state on a thread meant for blocking work.
+async fn blocking<T, F>(app: &AppHandle, f: F) -> AppResult<T>
+where
+    T: Send + 'static,
+    F: FnOnce(&AppState) -> AppResult<T> + Send + 'static,
+{
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || f(&app.state::<AppState>())).await?
+}
+
+fn header<'a>(request: &'a Request<'_>, name: &str) -> AppResult<&'a str> {
+    request
+        .headers()
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .ok_or_else(|| AppError::Decode(format!("the {name} header is missing")))
+}
+
+/// The image in a request: RGBA bytes, with the size in `x-width` and `x-height`.
+fn image_of(request: &Request<'_>) -> AppResult<Pixels> {
+    let side = |name| -> AppResult<u32> {
+        header(request, name)?
+            .parse()
+            .map_err(|_| AppError::Decode(format!("the {name} header is not a number")))
+    };
+    let (width, height) = (side("x-width")?, side("x-height")?);
+    match request.body() {
+        InvokeBody::Raw(bytes) => Pixels::new(width, height, bytes.clone()),
+        InvokeBody::Json(_) => Err(AppError::Decode("it was not sent as bytes".into())),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Bootstrap {
+    settings: Settings,
+    tools: serde_json::Value,
+    /// The newest captures, newest first.
+    captures: Vec<CaptureInfo>,
+    page_size: usize,
+    data_dir: String,
+    version: String,
+    #[serde(flatten)]
+    shortcuts: ShortcutProblems,
+}
+
+/// What keeps the chosen shortcuts from working.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortcutProblems {
+    /// Shortcuts that another app or the system already uses.
+    unavailable_shortcuts: Vec<String>,
+    /// Windows opens its Snipping Tool with Print Screen.
+    print_screen_taken: bool,
+}
+
+fn shortcut_problems(state: &AppState) -> ShortcutProblems {
+    ShortcutProblems {
+        unavailable_shortcuts: state
+            .unavailable_shortcuts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone(),
+        print_screen_taken: shortcuts::print_screen_is_windows_own(),
+    }
+}
+
+/// Everything the UI needs to render the first frame, in one round trip.
+#[tauri::command]
+pub async fn bootstrap(app: AppHandle) -> AppResult<Bootstrap> {
+    let version = app.package_info().version.to_string();
+    blocking(&app, move |state| {
+        let config = state.config.snapshot();
+        Ok(Bootstrap {
+            settings: config.settings,
+            tools: config.tools,
+            captures: state.library.list(None, PAGE)?,
+            page_size: PAGE,
+            data_dir: state.paths.root.display().to_string(),
+            version,
+            shortcuts: shortcut_problems(state),
+        })
+    })
+    .await
+}
+
+/// Starts a capture from the app's window, which hides first.
+#[tauri::command]
+pub fn capture(app: AppHandle, mode: Mode, delay_seconds: u64) {
+    let delay = Duration::from_secs(delay_seconds.min(MAX_DELAY));
+    capture::start(&app, capture::Request::from_app(mode, delay));
+}
+
+#[tauri::command]
+pub async fn list_captures(app: AppHandle, before: String) -> AppResult<Vec<CaptureInfo>> {
+    blocking(&app, move |state| state.library.list(Some(&before), PAGE)).await
+}
+
+/// The pixels of a capture: width and height as 32-bit little-endian numbers, then RGBA. `peek`
+/// says that it isn't for the editor, which may still ask for them.
+#[tauri::command]
+pub async fn load_image(app: AppHandle, id: String, peek: bool) -> AppResult<Response> {
+    blocking(&app, move |state| {
+        let image = state.image(&id, peek)?;
+        let mut bytes = Vec::with_capacity(8 + image.data.len());
+        bytes.extend(image.width.to_le_bytes());
+        bytes.extend(image.height.to_le_bytes());
+        bytes.extend_from_slice(&image.data);
+        Ok(Response::new(bytes))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn load_edits(app: AppHandle, id: String) -> AppResult<Option<String>> {
+    blocking(&app, move |state| state.library.read_edits(&id)).await
+}
+
+#[tauri::command]
+pub async fn save_edits(app: AppHandle, id: String, json: String) -> AppResult<()> {
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
+        state.library.write_edits(&id, &json)
+    })
+    .await
+}
+
+/// The preview of a capture with its edits, drawn by the UI.
+#[tauri::command]
+pub async fn save_thumb(app: AppHandle, request: Request<'_>) -> AppResult<()> {
+    let id = header(&request, "x-id")?.to_owned();
+    let image = image_of(&request)?;
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
+        state.library.write_thumb(&id, &image)
+    })
+    .await
+}
+
+/// Moves a capture to the Recycle Bin.
+#[tauri::command]
+pub async fn delete_capture(app: AppHandle, id: String) -> AppResult<()> {
+    blocking(&app, move |state| {
+        // Not while its files are still being written. The lock isn't kept: the Recycle Bin takes
+        // most of a second, and the next capture has to get to the clipboard.
+        drop(
+            state
+                .store_lock
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        state.library.delete(&id)
+    })
+    .await
+}
+
+/// Adds an image the user opened, pasted or dropped on the window.
+#[tauri::command]
+pub async fn import_image(app: AppHandle, request: Request<'_>) -> AppResult<CaptureInfo> {
+    let image = image_of(&request)?;
+    blocking(&app, move |state| {
+        let (info, image) = capture::add(state, image, "", false, true)?;
+        capture::store_quietly(state, &info.id, &image)?;
+        Ok(info)
+    })
+    .await
+}
+
+/// Adds a blank, white canvas.
+#[tauri::command]
+pub async fn new_canvas(app: AppHandle) -> AppResult<CaptureInfo> {
+    blocking(&app, move |state| {
+        let (width, height) = CANVAS;
+        let white = Pixels::new(
+            width,
+            height,
+            vec![255; width as usize * height as usize * 4],
+        )?;
+        let (info, image) = capture::add(state, white, "", true, true)?;
+        capture::store_quietly(state, &info.id, &image)?;
+        Ok(info)
+    })
+    .await
+}
+
+/// Keeps a picture the user puts on a canvas. Returns the name to load it by.
+#[tauri::command]
+pub async fn add_picture(app: AppHandle, request: Request<'_>) -> AppResult<String> {
+    let id = header(&request, "x-id")?.to_owned();
+    let image = image_of(&request)?;
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
+        state.library.add_picture(&id, &image.to_png()?)
+    })
+    .await
+}
+
+/// A picture on a canvas, as PNG.
+#[tauri::command]
+pub async fn load_picture(app: AppHandle, id: String, name: String) -> AppResult<Response> {
+    blocking(&app, move |state| {
+        state.library.read_picture(&id, &name).map(Response::new)
+    })
+    .await
+}
+
+/// Puts the finished image, edits included, on the clipboard.
+#[tauri::command]
+pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<()> {
+    let image = image_of(&request)?;
+    blocking(&app, move |_| {
+        clipboard::copy_image(&image, &image.to_png()?)
+    })
+    .await
+}
+
+/// Asks where to save the finished image and saves it, as PNG or JPEG by the name's ending.
+/// Returns the file's name, or None if the user canceled.
+#[tauri::command]
+pub async fn save_image(app: AppHandle, request: Request<'_>) -> AppResult<Option<String>> {
+    let image = image_of(&request)?;
+    let id = header(&request, "x-id")?.to_owned();
+    let owner = app
+        .get_webview_window(MAIN_WINDOW)
+        .and_then(|window| window.hwnd().ok())
+        .map(|hwnd| hwnd.0 as isize);
+    let pictures = app.path().picture_dir().ok();
+    blocking(&app, move |state| {
+        let folder = state.config.snapshot().save_folder.or(pictures);
+        let name = suggested_name(state, &id);
+        let Some(path) = save_dialog::ask(owner, folder.as_deref(), &name)? else {
+            return Ok(None);
+        };
+        let file = if is_jpeg(&path) {
+            image.to_jpeg(JPEG_QUALITY)?
+        } else {
+            image.to_png()?
+        };
+        write_atomic(&path, &file)?;
+        state
+            .config
+            .update(|c| c.save_folder = path.parent().map(Path::to_path_buf));
+        state.config.save()?;
+        let shown = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned());
+        *state
+            .last_saved
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(path);
+        Ok(shown)
+    })
+    .await
+}
+
+fn is_jpeg(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("jpg") || e.eq_ignore_ascii_case("jpeg"))
+}
+
+/// The title of the captured window, or when it was captured.
+fn suggested_name(state: &AppState, id: &str) -> String {
+    let info = state.library.info(id).ok();
+    let title = info
+        .as_ref()
+        .map(|info| save_dialog::file_name(&info.title))
+        .unwrap_or_default();
+    if !title.is_empty() {
+        return title;
+    }
+    let kind = if info.as_ref().is_some_and(|info| info.canvas) {
+        "Canvas"
+    } else {
+        "Capture"
+    };
+    let when = info
+        .and_then(|info| chrono::DateTime::from_timestamp_millis(info.created))
+        .unwrap_or_default()
+        .with_timezone(&chrono::Local);
+    format!("{kind} {}", when.format("%Y-%m-%d %H%M%S"))
+}
+
+/// Shows the file saved last in Explorer.
+#[tauri::command]
+pub async fn show_saved_file(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    let path: Option<PathBuf> = state
+        .last_saved
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    match path {
+        Some(path) => app
+            .opener()
+            .reveal_item_in_dir(path)
+            .map_err(|err| AppError::Unavailable(err.to_string())),
+        None => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
+    app.opener()
+        .open_path(state.paths.root.to_string_lossy(), None::<&str>)
+        .map_err(|err| AppError::Unavailable(err.to_string()))
+}
+
+/// Windows Settings → Accessibility → Keyboard, where Print Screen is set to open the Snipping
+/// Tool or not.
+#[tauri::command]
+pub async fn open_keyboard_settings(app: AppHandle) -> AppResult<()> {
+    app.opener()
+        .open_url("ms-settings:easeofaccess-keyboard", None::<&str>)
+        .map_err(|err| AppError::Unavailable(err.to_string()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppliedSettings {
+    settings: Settings,
+    #[serde(flatten)]
+    shortcuts: ShortcutProblems,
+}
+
+/// Saves settings and applies the ones that affect the native window / OS.
+/// Returns the settings actually in effect (e.g. if enabling autostart failed).
+#[tauri::command]
+pub async fn save_settings(
+    app: AppHandle,
+    window: WebviewWindow,
+    settings: Settings,
+) -> AppResult<AppliedSettings> {
+    // It writes the registry (launch at startup) and config.json: blocking work.
+    let handle = app.clone();
+    blocking(&app, move |state| {
+        let settings = apply_settings(&handle, &window, state, settings)?;
+        Ok(AppliedSettings {
+            settings,
+            shortcuts: shortcut_problems(state),
+        })
+    })
+    .await
+}
+
+fn apply_settings(
+    app: &AppHandle,
+    window: &WebviewWindow,
+    state: &AppState,
+    settings: Settings,
+) -> AppResult<Settings> {
+    // One save at a time: each compares with the settings before it, and two at once would
+    // both compare with the same ones and leave the older of the two in config.json.
+    let _saving = state
+        .settings_lock
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let previous = state.config.snapshot().settings;
+    let mut applied = settings.sanitized();
+
+    if applied.launch_at_startup != previous.launch_at_startup {
+        let autolaunch = app.autolaunch();
+        let result = if applied.launch_at_startup {
+            autolaunch.enable()
+        } else {
+            autolaunch.disable()
+        };
+        if let Err(err) = result {
+            log::warn!("could not change launch-at-startup: {err}");
+            applied.launch_at_startup = autolaunch
+                .is_enabled()
+                .unwrap_or(previous.launch_at_startup);
+        }
+    }
+    if applied.agent_access != previous.agent_access {
+        agent::server::update_path(applied.agent_access);
+    }
+    if applied.theme != previous.theme {
+        window_state::apply_theme(window, &applied.theme);
+    }
+    if applied.capture_shortcut != previous.capture_shortcut
+        || applied.screen_shortcut != previous.screen_shortcut
+        || applied.repeat_shortcut != previous.repeat_shortcut
+    {
+        apply_shortcuts(app, state, &previous, &mut applied);
+    }
+
+    state.config.update(|c| c.settings = applied.clone());
+    state.config.save()?;
+    Ok(applied)
+}
+
+/// Registers changed system-wide shortcuts. A new one that another app already uses isn't
+/// kept: the previous one stays, and the UI tells the user (what it asked for wasn't saved).
+fn apply_shortcuts(app: &AppHandle, state: &AppState, previous: &Settings, applied: &mut Settings) {
+    let mut unavailable = shortcuts::apply(app, applied);
+    let mut kept_previous = false;
+    for (shortcut, before) in [
+        (&mut applied.capture_shortcut, &previous.capture_shortcut),
+        (&mut applied.screen_shortcut, &previous.screen_shortcut),
+        (&mut applied.repeat_shortcut, &previous.repeat_shortcut),
+    ] {
+        if shortcut != before && unavailable.contains(shortcut) {
+            shortcut.clone_from(before);
+            kept_previous = true;
+        }
+    }
+    if kept_previous {
+        // Going back can put two on the same keys, if they were being swapped.
+        *applied = applied.clone().sanitized();
+        unavailable = shortcuts::apply(app, applied);
+    }
+    *state
+        .unavailable_shortcuts
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = unavailable;
+}
+
+/// While the UI records a new shortcut, the current ones are off: pressing one of them must
+/// reach the page, not start a capture.
+#[tauri::command]
+pub async fn pause_shortcuts(app: AppHandle, paused: bool) -> AppResult<()> {
+    let handle = app.clone();
+    blocking(&app, move |state| {
+        let _saving = state
+            .settings_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if paused {
+            shortcuts::release(&handle);
+        } else {
+            let unavailable = shortcuts::apply(&handle, &state.config.snapshot().settings);
+            *state
+                .unavailable_shortcuts
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner) = unavailable;
+        }
+        Ok(())
+    })
+    .await
+}
+
+/// Keeps the editor's tool styles for the next start. Written to disk with the rest of the
+/// config, when the window closes.
+#[tauri::command]
+pub fn save_tools(state: State<'_, AppState>, tools: serde_json::Value) {
+    if tools.to_string().len() <= MAX_TOOLS {
+        state.config.update(|c| c.tools = tools);
+    }
+}
+
+/// Called by the UI once the first frame is rendered, so the window never flashes blank.
+#[tauri::command]
+pub fn app_ready(app: AppHandle, state: State<'_, AppState>) {
+    state.drawings.page_is_ready();
+    if !state.start_hidden {
+        reveal_main_window(&app);
+    }
+}
+
+/// Shows the window, e.g. once a new capture is drawn.
+#[tauri::command]
+pub fn show_window(app: AppHandle) {
+    reveal_main_window(&app);
+}
+
+/// The finished picture an AI agent asked for (`agent:draw`). `x-id` is the number of the request.
+#[tauri::command]
+pub async fn drawn(app: AppHandle, request: Request<'_>) -> AppResult<()> {
+    let number = header(&request, "x-id")?
+        .parse()
+        .map_err(|_| AppError::Decode("the x-id header is not a number".into()))?;
+    let image = image_of(&request);
+    app.state::<AppState>().drawings.answer(number, image);
+    Ok(())
+}
+
+/// The picture an AI agent asked for can't be drawn.
+#[tauri::command]
+pub fn not_drawn(state: State<'_, AppState>, request: u64, error: String) {
+    state
+        .drawings
+        .answer(request, Err(AppError::Unavailable(error)));
+}
+
+/// The UI got the quit request: it saves, then calls `quit_app`.
+#[tauri::command]
+pub fn quit_request_received() {
+    tray::quit_request_received();
+}
+
+#[tauri::command]
+pub fn quit_app(app: AppHandle) {
+    app.exit(0);
+}
+
+/// Lets the UI write errors into the app log file.
+#[tauri::command]
+pub fn log_frontend(level: String, message: String) {
+    let message: String = message.chars().take(4000).collect();
+    match level.as_str() {
+        "error" => log::error!(target: "frontend", "{message}"),
+        "warn" => log::warn!(target: "frontend", "{message}"),
+        _ => log::info!(target: "frontend", "{message}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_name_picks_the_format() {
+        for (name, jpeg) in [
+            ("a.jpg", true),
+            ("a.JPEG", true),
+            ("a.png", false),
+            ("jpg", false),
+            ("a.jpg.png", false),
+        ] {
+            assert_eq!(is_jpeg(Path::new(name)), jpeg, "{name}");
+        }
+    }
+}

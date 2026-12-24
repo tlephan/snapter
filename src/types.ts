@@ -1,0 +1,84 @@
+// Shapes shared with Rust (`src-tauri/src`): keep them in sync with the structs named here.
+
+/** `library.rs`: CaptureInfo */
+export interface CaptureInfo {
+  id: string;
+  /** Unix milliseconds. */
+  created: number;
+  width: number;
+  height: number;
+  /** The captured window's title, or empty. */
+  title: string;
+  /** It started as a blank canvas: pasted pictures go onto it. */
+  canvas: boolean;
+}
+
+/** `config.rs`: Settings */
+export interface Settings {
+  theme: "system" | "light" | "dark";
+  captureShortcut: string;
+  screenShortcut: string;
+  repeatShortcut: string;
+  openEditor: boolean;
+  autoCopy: boolean;
+  includePointer: boolean;
+  showCaptures: boolean;
+  closeToTray: boolean;
+  launchAtStartup: boolean;
+  agentAccess: boolean;
+}
+
+export type ShortcutSetting = "captureShortcut" | "screenShortcut" | "repeatShortcut";
+
+/** `commands.rs`: ShortcutProblems */
+export interface ShortcutProblems {
+  /** Shortcuts that another app or Windows already uses. */
+  unavailableShortcuts: string[];
+  /** Windows opens its Snipping Tool with Print Screen. */
+  printScreenTaken: boolean;
+}
+
+/** `commands.rs`: Bootstrap */
+export interface Bootstrap extends ShortcutProblems {
+  settings: Settings;
+  tools: unknown;
+  /** The newest captures, newest first. */
+  captures: CaptureInfo[];
+  pageSize: number;
+  dataDir: string;
+  version: string;
+}
+
+/** `commands.rs`: AppliedSettings */
+export interface AppliedSettings extends ShortcutProblems {
+  settings: Settings;
+}
+
+/** `capture/mod.rs`: Mode */
+export type CaptureMode = "area" | "screen" | "repeat";
+
+/** `capture/mod.rs`: Captured, the payload of `capture:new` */
+export interface Captured {
+  capture: CaptureInfo;
+  open: boolean;
+}
+
+/** `capture/mod.rs`: Stored, the payload of `capture:stored`. Without an id, the capture itself failed. */
+export interface Stored {
+  id: string;
+  copied: boolean;
+  error: string | null;
+}
+
+/** `agent/server.rs`: Draw, the payload of `agent:draw` */
+export interface DrawRequest {
+  request: number;
+  id: string;
+}
+
+/** An image as RGBA bytes, top row first. */
+export interface Pixels {
+  width: number;
+  height: number;
+  data: Uint8ClampedArray<ArrayBuffer>;
+}

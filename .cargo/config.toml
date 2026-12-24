@@ -1,0 +1,9 @@
+# Build output goes to `target/` at the project root (debug: target/debug, release:
+# target/release, installer: target/release/bundle/nsis), however the build is started:
+# `npm run app:build` runs Cargo from src-tauri/, `npm run test:rust` from the project root,
+# and Cargo looks for this file from its working folder upwards.
+#
+# Relative paths here are relative to the folder that holds `.cargo/`.
+# To build somewhere else for one command, set CARGO_TARGET_DIR; it takes precedence.
+[build]
+target-dir = "target"

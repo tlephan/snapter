@@ -1,0 +1,227 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>Snapter</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="toolbar">
+        <div class="split">
+          <button id="btn-capture" class="btn primary" type="button" data-icon="camera"><span>Capture</span></button>
+          <button id="btn-capture-menu" class="btn primary" type="button" data-icon="chevron" popovertarget="capture-menu" aria-label="More ways to capture" title="More ways to capture"></button>
+        </div>
+        <button id="btn-canvas" class="btn quiet" type="button" data-icon="canvas" title="New blank canvas (Ctrl+N)"><span>Canvas</span></button>
+        <div id="tools" class="tools" role="toolbar" aria-label="Drawing tools"></div>
+        <div class="actions">
+          <button id="btn-undo" class="btn quiet" type="button" data-icon="undo" title="Undo (Ctrl+Z)"><span>Undo</span></button>
+          <button id="btn-redo" class="btn quiet" type="button" data-icon="redo" title="Redo (Ctrl+Y)"><span>Redo</span></button>
+          <button id="btn-copy" class="btn quiet" type="button" data-icon="copy" title="Copy the picture with everything on it (Ctrl+C)"><span>Copy</span></button>
+          <button id="btn-save" class="btn quiet" type="button" data-icon="save" title="Save as PNG or JPEG (Ctrl+S)"><span>Save</span></button>
+          <button id="btn-settings" class="btn quiet" type="button" data-icon="settings" title="Settings (Ctrl+,)"><span>Settings</span></button>
+        </div>
+      </header>
+
+      <main class="work">
+        <section id="stage" class="stage" aria-label="Capture">
+          <canvas id="canvas" tabindex="0" aria-label="The open capture. Pick a tool and drag to draw."></canvas>
+          <textarea id="text-box" class="text-box" hidden spellcheck="false" wrap="off" aria-label="Text"></textarea>
+          <div id="crop-bar" class="crop-bar" role="toolbar" aria-label="Crop" hidden>
+            <span id="crop-size"></span>
+            <button id="btn-crop-reset" class="btn" type="button">Whole picture</button>
+            <button id="btn-crop-cancel" class="btn" type="button">Cancel</button>
+            <button id="btn-crop-apply" class="btn primary" type="button">Crop</button>
+          </div>
+          <div id="empty" class="empty" hidden>
+            <h1>Take your first capture</h1>
+            <p id="empty-shortcut">Press <kbd id="empty-key"></kbd> in any app.</p>
+            <p class="muted">Drag to take an area, click to take a window, or press Enter for the whole screen.</p>
+            <div class="row">
+              <button id="btn-empty-capture" class="btn primary" type="button" data-icon="camera">Capture now</button>
+              <button id="btn-empty-open" class="btn" type="button" data-icon="image">Open a picture…</button>
+            </div>
+          </div>
+        </section>
+
+        <aside id="panel" class="panel" aria-label="Properties">
+          <div id="panel-style">
+            <h2 id="panel-title"></h2>
+            <p id="panel-hint" class="muted small"></p>
+            <div id="field-color" class="field">
+              <span class="label" id="color-label">Color</span>
+              <div id="swatches" class="swatches" role="group" aria-labelledby="color-label"></div>
+            </div>
+            <div id="field-size" class="field">
+              <label class="label" for="size"><span id="size-label">Size</span><output id="size-value" for="size"></output></label>
+              <input id="size" type="range" step="1" />
+            </div>
+            <div id="field-line-style" class="field">
+              <span class="label" id="line-style-label">Line style</span>
+              <button id="line-style" class="btn" type="button" popovertarget="line-styles"></button>
+            </div>
+            <div id="field-fill" class="field">
+              <span class="label" id="fill-label">Fill</span>
+              <div id="fill" class="seg" role="group" aria-labelledby="fill-label">
+                <button type="button" data-value="none">None</button>
+                <button type="button" data-value="tint">Light</button>
+                <button type="button" data-value="solid">Solid</button>
+              </div>
+            </div>
+            <label id="field-shadow" class="toggle">
+              <span>Shadow</span>
+              <input id="shadow" type="checkbox" /><i aria-hidden="true"></i>
+            </label>
+            <div id="field-item" class="item-actions">
+              <button id="btn-duplicate" class="btn" type="button" data-icon="duplicate" title="Ctrl+D">Duplicate</button>
+              <button id="btn-front" class="btn" type="button" data-icon="front">To front</button>
+              <button id="btn-back" class="btn" type="button" data-icon="back">To back</button>
+              <button id="btn-delete-item" class="btn" type="button" data-icon="trash" title="Delete">Delete</button>
+            </div>
+          </div>
+          <div id="panel-info">
+            <h2 id="info-title"></h2>
+            <p id="info-details" class="muted small"></p>
+            <p id="info-hint" class="muted small"></p>
+          </div>
+        </aside>
+      </main>
+
+      <section id="strip" class="strip" aria-label="Captures">
+        <div class="strip-bar">
+          <button id="btn-all" class="btn quiet" type="button" data-icon="grid" aria-expanded="false" aria-controls="shots"><span>All captures</span></button>
+          <button id="btn-row" class="btn icon-btn" type="button" data-icon="chevron" aria-expanded="true" aria-controls="shots" aria-label="Row of captures"></button>
+          <span id="status" class="muted small" role="status"></span>
+          <div class="spacer"></div>
+          <div class="zoom" role="group" aria-label="Zoom">
+            <button id="btn-zoom-out" class="btn icon-btn" type="button" data-icon="minus" title="Zoom out (Ctrl+-)" aria-label="Zoom out"></button>
+            <button id="btn-zoom" class="btn quiet" type="button" title="100% (Ctrl+1)"></button>
+            <button id="btn-zoom-in" class="btn icon-btn" type="button" data-icon="plus" title="Zoom in (Ctrl++)" aria-label="Zoom in"></button>
+            <button id="btn-fit" class="btn icon-btn" type="button" data-icon="fit" title="Fit in the window (Ctrl+0)" aria-label="Fit in the window"></button>
+          </div>
+        </div>
+        <div id="shots" class="shots" role="list"></div>
+      </section>
+    </div>
+
+    <div id="capture-menu" class="menu" popover role="menu">
+      <button type="button" role="menuitem" data-mode="area"><span>Area or window</span><kbd data-shortcut="captureShortcut"></kbd></button>
+      <button type="button" role="menuitem" data-mode="screen"><span>Whole screen</span><kbd data-shortcut="screenShortcut"></kbd></button>
+      <button type="button" role="menuitem" data-mode="repeat"><span>Same area again</span><kbd data-shortcut="repeatShortcut"></kbd></button>
+      <button type="button" role="menuitem" data-mode="area" data-delay="3"><span>In 3 seconds</span></button>
+      <button type="button" role="menuitem" data-mode="area" data-delay="5"><span>In 5 seconds</span></button>
+      <button type="button" role="menuitem" data-mode="area" data-delay="10"><span>In 10 seconds</span></button>
+      <hr />
+      <button type="button" role="menuitem" id="menu-canvas"><span>New blank canvas</span><kbd>Ctrl+N</kbd></button>
+      <button type="button" role="menuitem" id="menu-open"><span>Open a picture…</span><kbd>Ctrl+O</kbd></button>
+      <button type="button" role="menuitem" id="menu-paste"><span>Paste a picture</span><kbd>Ctrl+V</kbd></button>
+    </div>
+
+    <div id="line-styles" class="menu" popover role="group" aria-labelledby="line-style-label"></div>
+
+    <dialog id="settings" class="dialog" aria-labelledby="settings-title">
+      <header>
+        <h2 id="settings-title">Settings</h2>
+        <button id="btn-settings-close" class="btn icon-btn" type="button" data-icon="x" title="Close (Esc)" aria-label="Close"></button>
+      </header>
+      <div class="dialog-body">
+        <section>
+          <h3>Shortcuts from any app</h3>
+          <div class="field shortcut-field" data-setting="captureShortcut">
+            <span class="label">Capture an area or window</span>
+            <div class="row">
+              <button class="btn shortcut-key" type="button" aria-label="Shortcut to capture an area or window"></button>
+              <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to capture an area or window"></button>
+            </div>
+          </div>
+          <div class="field shortcut-field" data-setting="screenShortcut">
+            <span class="label">Capture the whole screen</span>
+            <div class="row">
+              <button class="btn shortcut-key" type="button" aria-label="Shortcut to capture the whole screen"></button>
+              <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to capture the whole screen"></button>
+            </div>
+          </div>
+          <div class="field shortcut-field" data-setting="repeatShortcut">
+            <span class="label">Capture the same area again</span>
+            <div class="row">
+              <button class="btn shortcut-key" type="button" aria-label="Shortcut to capture the same area again"></button>
+              <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to capture the same area again"></button>
+            </div>
+          </div>
+          <p id="shortcut-note" class="note" role="status" hidden></p>
+          <p id="snipping-note" class="note" hidden>
+            Windows opens its Snipping Tool with Print Screen. To use the key here, turn that off in
+            <button id="btn-keyboard-settings" class="link-btn" type="button">Windows keyboard settings</button>.
+          </p>
+          <p class="muted small">Click one and press the new keys: Print Screen, or any key with Ctrl, Alt or Win. Esc cancels.</p>
+        </section>
+
+        <section>
+          <h3>After a capture</h3>
+          <label class="toggle">
+            <span>Open it in the editor</span>
+            <input type="checkbox" data-setting="openEditor" /><i aria-hidden="true"></i>
+          </label>
+          <label class="toggle">
+            <span>Copy it to the clipboard<small>So you can paste it right away. Always on when the editor doesn't open.</small></span>
+            <input type="checkbox" data-setting="autoCopy" /><i aria-hidden="true"></i>
+          </label>
+          <label class="toggle">
+            <span>Include the mouse pointer</span>
+            <input type="checkbox" data-setting="includePointer" /><i aria-hidden="true"></i>
+          </label>
+        </section>
+
+        <section>
+          <h3>App</h3>
+          <div class="field">
+            <span class="label" id="theme-label">Theme</span>
+            <div id="theme" class="seg" role="group" aria-labelledby="theme-label">
+              <button type="button" data-value="system">System</button>
+              <button type="button" data-value="light">Light</button>
+              <button type="button" data-value="dark">Dark</button>
+            </div>
+          </div>
+          <label class="toggle">
+            <span>Close to tray<small>The shortcuts keep working. Quit from the tray icon.</small></span>
+            <input type="checkbox" data-setting="closeToTray" /><i aria-hidden="true"></i>
+          </label>
+          <label class="toggle">
+            <span>Start with Windows<small>Opens quietly in the tray when you sign in.</small></span>
+            <input type="checkbox" data-setting="launchAtStartup" /><i aria-hidden="true"></i>
+          </label>
+        </section>
+
+        <section>
+          <h3>AI agents</h3>
+          <label class="toggle">
+            <span>Let AI agents get your captures<small>Agents such as Claude Code can then run snapter-cli to read your captures, or ask you for a new one.</small></span>
+            <input type="checkbox" data-setting="agentAccess" /><i aria-hidden="true"></i>
+          </label>
+          <p class="muted small">Snapter sends nothing itself, but an agent may send what it gets to its AI provider. It gets the finished picture, so what you blurred stays hidden. Terminals that are open now find snapter-cli after you open them again.</p>
+        </section>
+
+        <section>
+          <h3>Your captures</h3>
+          <p class="muted small">100% local. Every capture is kept on this computer, with the original picture, until you delete it.</p>
+          <code id="data-dir" class="path"></code>
+          <button id="btn-open-dir" class="btn" type="button" data-icon="folder">Open folder</button>
+        </section>
+
+        <section>
+          <h3>Keyboard</h3>
+          <dl id="keys" class="keys"></dl>
+        </section>
+
+        <footer class="muted small">Snapter <span id="version"></span> · Copyright © 2026 Thanh LePhan</footer>
+      </div>
+    </dialog>
+
+    <input id="file" type="file" accept="image/*" hidden />
+    <input id="color-picker" class="color-picker" type="color" tabindex="-1" aria-hidden="true" />
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

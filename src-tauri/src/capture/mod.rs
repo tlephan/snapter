@@ -1,0 +1,427 @@
+//! Taking a capture: freeze the screens, let the user pick, then hand the pixels on.
+//!
+//! What the user waits for comes first. The editor gets the pixels straight from memory; making
+//! the PNG, copying it and writing it to the library happen after that, on the same thread.
+
+mod overlay;
+mod screen;
+mod select;
+
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, Manager};
+use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::UI::HiDpi::{
+    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
+
+use crate::clipboard;
+use crate::error::{AppError, AppResult};
+use crate::library::CaptureInfo;
+use crate::pixels::Pixels;
+use crate::{reveal_main_window, AppState, MAIN_WINDOW};
+use screen::Snapshot;
+use select::Selection;
+
+pub use select::Rect;
+
+/// There is a new capture; its pixels can be loaded already.
+pub const EVENT_CAPTURED: &str = "capture:new";
+/// The capture is in the library (and on the clipboard), or that failed.
+pub const EVENT_STORED: &str = "capture:stored";
+
+/// How long the page may take to draw a new capture before the window shows without it.
+const REVEAL_TIMEOUT: Duration = Duration::from_millis(1500);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Mode {
+    /// Pick an area, a window or a screen with the pointer.
+    Area,
+    /// The whole screen the pointer is on, right away.
+    Screen,
+    /// The same rectangle as last time, right away.
+    Repeat,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Request {
+    pub mode: Mode,
+    pub delay: Duration,
+    /// Hide the app's own window first: it is in the way when the capture starts from it. A
+    /// shortcut leaves it alone, so what is on the screen is what gets captured.
+    pub hide_window: bool,
+    /// An AI agent asked, and it gets the capture. The user's clipboard and editor stay as they
+    /// are.
+    for_agent: bool,
+}
+
+impl Request {
+    /// From a system-wide shortcut or the command line.
+    pub fn now(mode: Mode) -> Self {
+        Self {
+            mode,
+            delay: Duration::ZERO,
+            hide_window: false,
+            for_agent: false,
+        }
+    }
+
+    /// From the app's own window or the tray menu.
+    pub fn from_app(mode: Mode, delay: Duration) -> Self {
+        Self {
+            mode,
+            delay,
+            hide_window: true,
+            for_agent: false,
+        }
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Captured {
+    capture: CaptureInfo,
+    /// Whether to show it in the editor (Settings → After a capture).
+    open: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Stored {
+    id: String,
+    copied: bool,
+    error: Option<String>,
+}
+
+static BUSY: AtomicBool = AtomicBool::new(false);
+
+/// Only one capture at a time.
+struct Busy;
+
+impl Busy {
+    fn claim() -> Option<Self> {
+        (!BUSY.swap(true, Ordering::SeqCst)).then_some(Self)
+    }
+}
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        BUSY.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Where a capture that waits for its delay to pass gets newer requests.
+static WAITING: Mutex<Option<Sender<Request>>> = Mutex::new(None);
+
+fn set_waiting(sender: Option<Sender<Request>>) {
+    *WAITING.lock().unwrap_or_else(PoisonError::into_inner) = sender;
+}
+
+/// Starts a capture on a thread of its own. One that still waits for its delay to pass is
+/// replaced; while another one is going on, this does nothing.
+pub fn start(app: &AppHandle, request: Request) {
+    let Some(busy) = Busy::claim() else {
+        if let Some(waiting) = &*WAITING.lock().unwrap_or_else(PoisonError::into_inner) {
+            let _ = waiting.send(request);
+        }
+        return;
+    };
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("capture".into())
+        .spawn(move || {
+            let result = take(&app, request);
+            drop(busy); // the next one can start while this one is being stored
+            match result {
+                Ok(Some((info, pixels))) => {
+                    let copy = app.state::<AppState>().config.snapshot().settings.auto_copy;
+                    store(&app, &info.id, &pixels, copy);
+                }
+                Ok(None) => {}
+                Err(err) => {
+                    log::error!("the capture failed: {err}");
+                    let _ = app.emit(
+                        EVENT_STORED,
+                        Stored {
+                            id: String::new(),
+                            copied: false,
+                            error: Some(err.to_string()),
+                        },
+                    );
+                }
+            }
+        });
+    if let Err(err) = spawned {
+        log::error!("could not start the capture thread: {err}");
+    }
+}
+
+/// Has the user pick something for an AI agent. None: they canceled. Call it on a thread that is
+/// only for this: it waits for the user, and changes how the thread sees the screens.
+pub fn pick_for_agent(app: &AppHandle) -> AppResult<Option<(CaptureInfo, Arc<Pixels>)>> {
+    let Some(busy) = Busy::claim() else {
+        return Err(AppError::Unavailable(
+            "Another capture is being taken. Try again when it is done.".into(),
+        ));
+    };
+    let request = Request {
+        for_agent: true,
+        ..Request::now(Mode::Area)
+    };
+    let captured = take(app, request);
+    drop(busy);
+    if let Ok(Some((info, pixels))) = &captured {
+        store(app, &info.id, pixels, false);
+    }
+    captured
+}
+
+/// Waits for the delay to pass. A newer request takes the place of the one that waits, with its
+/// own delay: otherwise the shortcuts would seem dead for as long as 10 seconds.
+fn wait(
+    mut request: Request,
+    newer: &Receiver<Request>,
+    mut replaced_by: impl FnMut(&Request),
+) -> Request {
+    while !request.delay.is_zero() {
+        match newer.recv_timeout(request.delay) {
+            Ok(next) => {
+                replaced_by(&next);
+                request = next;
+            }
+            Err(_) => break,
+        }
+    }
+    request
+}
+
+fn take(app: &AppHandle, mut request: Request) -> AppResult<Option<(CaptureInfo, Arc<Pixels>)>> {
+    // Coordinates in real pixels on every screen, whatever its scaling.
+    // SAFETY: a plain call that applies to this thread only.
+    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+
+    let mut hidden = request.hide_window && hide_main_window(app);
+    if !request.delay.is_zero() {
+        let (sender, newer) = mpsc::channel();
+        set_waiting(Some(sender));
+        request = wait(request, &newer, |next| {
+            // It may have been opened again meanwhile.
+            hidden |= next.hide_window && hide_main_window(app);
+        });
+        set_waiting(None);
+    }
+    let picked = pick(app, request.mode, request.for_agent);
+    let state = app.state::<AppState>();
+    let settings = state.config.snapshot().settings;
+    let open = settings.open_editor && !request.for_agent;
+    let captured = picked.and_then(|picked| match picked {
+        Some((selection, pixels)) => {
+            let title = selection.title.unwrap_or_default();
+            add(&state, pixels, &title, false, open).map(Some)
+        }
+        None => Ok(None),
+    });
+    match &captured {
+        Ok(Some((info, _))) => {
+            let waiting = open.then(|| state.reveal.expect());
+            let _ = app.emit(
+                EVENT_CAPTURED,
+                Captured {
+                    capture: info.clone(),
+                    open,
+                },
+            );
+            if let Some(number) = waiting {
+                reveal_if_late(app, number);
+            } else if hidden {
+                reveal_main_window(app);
+            }
+        }
+        _ if hidden => reveal_main_window(app),
+        _ => {}
+    }
+    captured
+}
+
+/// Freezes the screens and returns what the user picks. None: canceled.
+fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selection, Pixels)>> {
+    let state = app.state::<AppState>();
+    let config = state.config.snapshot();
+    let started = Instant::now();
+    let everything = screen::all_screens();
+    // Only what is needed: copying the screens is the slowest part of a capture.
+    let at_once = match mode {
+        Mode::Area => None,
+        Mode::Screen => Some(screen::screen_under_pointer()),
+        // The first time there is nothing to repeat, nor after its screen was unplugged.
+        Mode::Repeat => config
+            .last_area
+            .map(|r| r.intersect(&everything))
+            .filter(|r| !r.is_empty()),
+    };
+    let shot = Rc::new(Snapshot::take(
+        at_once.unwrap_or(everything),
+        config.settings.include_pointer,
+    )?);
+    let grabbed = started.elapsed();
+    let selection = match at_once {
+        Some(rect) => Some(Selection { rect, title: None }),
+        None => overlay::select(shot.clone(), started, for_agent)?,
+    };
+    let Some(selection) = selection else {
+        return Ok(None);
+    };
+    let started = Instant::now();
+    let Some(pixels) = shot.cut(selection.rect) else {
+        return Ok(None);
+    };
+    log::info!(
+        "captured {} × {} ({mode:?}): screens read in {} ms, cut in {} ms",
+        pixels.width,
+        pixels.height,
+        grabbed.as_millis(),
+        started.elapsed().as_millis()
+    );
+    if mode == Mode::Area {
+        state.config.update(|c| c.last_area = Some(selection.rect));
+    }
+    Ok(Some((selection, pixels)))
+}
+
+/// Adds an image to the library and keeps its pixels at hand, for the editor if it is going to
+/// `open` it. The files are written by [`store`] or [`store_quietly`].
+pub fn add(
+    state: &AppState,
+    pixels: Pixels,
+    title: &str,
+    canvas: bool,
+    open: bool,
+) -> AppResult<(CaptureInfo, Arc<Pixels>)> {
+    let now = chrono::Local::now();
+    let info = state
+        .library
+        .create(now, pixels.width, pixels.height, title, canvas)?;
+    let pixels = Arc::new(pixels);
+    state.newest.keep(&info.id, pixels.clone(), open);
+    Ok((info, pixels))
+}
+
+fn store(app: &AppHandle, id: &str, pixels: &Pixels, copy: bool) {
+    let state = app.state::<AppState>();
+    let _writing = state.writes.begin();
+    // In order: of two captures in quick succession, the last one ends up on the clipboard.
+    let _order = state
+        .store_lock
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let started = Instant::now();
+    let mut copied = false;
+    let result = pixels.to_png().and_then(|png| {
+        // First: the user may be about to paste it. The capture is kept even if this fails.
+        let on_clipboard = if copy {
+            clipboard::copy_image(pixels, &png)
+        } else {
+            Ok(())
+        };
+        copied = copy && on_clipboard.is_ok();
+        state.library.write_image(id, &png)?;
+        state.newest.is_on_disk(id);
+        state.library.write_thumb(id, pixels)?;
+        on_clipboard
+    });
+    if let Err(err) = &result {
+        log::error!("storing the capture {id} failed: {err}");
+    } else {
+        log::info!("stored {id} in {} ms", started.elapsed().as_millis());
+    }
+    let _ = app.emit(
+        EVENT_STORED,
+        Stored {
+            id: id.to_owned(),
+            copied,
+            error: result.err().map(|err| err.to_string()),
+        },
+    );
+}
+
+/// Writes the files of an image the user opened or pasted.
+pub fn store_quietly(state: &AppState, id: &str, pixels: &Pixels) -> AppResult<()> {
+    let _writing = state.writes.begin();
+    state.library.write_image(id, &pixels.to_png()?)?;
+    state.newest.is_on_disk(id);
+    state.library.write_thumb(id, pixels)
+}
+
+/// Returns whether the window was showing.
+fn hide_main_window(app: &AppHandle) -> bool {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW) else {
+        return false;
+    };
+    let showing = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
+    if showing && window.hide().is_ok() {
+        // Its fade-out is turned off (`window_state.rs`), so it is gone after the next frame.
+        // One more for the windows below it to paint themselves.
+        for _ in 0..3 {
+            // SAFETY: a plain call; it returns after the window manager drew a frame.
+            let _ = unsafe { DwmFlush() };
+        }
+        std::thread::sleep(Duration::from_millis(60));
+    }
+    showing
+}
+
+/// The page shows the window once the capture is drawn, so the one before it never flashes by.
+/// If it doesn't get to that, the window shows anyway.
+fn reveal_if_late(app: &AppHandle, number: usize) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(REVEAL_TIMEOUT);
+        let due = app
+            .try_state::<AppState>()
+            .is_some_and(|s| s.reveal.is_due(number));
+        if due {
+            log::warn!("the editor did not draw the capture in time; showing the window anyway");
+            reveal_main_window(&app);
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_request_takes_the_place_of_one_that_waits() {
+        let long = Duration::from_secs(60);
+        let (sender, newer) = mpsc::channel();
+        // Another delay, and then a shortcut: that one doesn't wait.
+        sender.send(Request::from_app(Mode::Area, long)).unwrap();
+        sender.send(Request::now(Mode::Screen)).unwrap();
+        let started = Instant::now();
+        let mut hides = Vec::new();
+        let request = wait(Request::from_app(Mode::Area, long), &newer, |next| {
+            hides.push(next.hide_window);
+        });
+        assert!(started.elapsed() < Duration::from_secs(10), "didn't wait");
+        assert_eq!(request.mode, Mode::Screen);
+        assert_eq!(hides, [true, false]);
+    }
+
+    #[test]
+    fn a_delay_passes_without_a_new_request() {
+        let delay = Duration::from_millis(60);
+        let (_sender, newer) = mpsc::channel();
+        let started = Instant::now();
+        let request = wait(Request::from_app(Mode::Repeat, delay), &newer, |_| {
+            panic!("there is no other request");
+        });
+        assert!(started.elapsed() >= delay);
+        assert_eq!(request.mode, Mode::Repeat);
+    }
+}

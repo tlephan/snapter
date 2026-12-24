@@ -1,0 +1,83 @@
+[package]
+name = "snapter"
+version = "0.6.0"
+description = "Snapter - fast, local screenshots with a simple editor"
+authors = ["Thanh LePhan"]
+license = "MIT"
+edition = "2021"
+rust-version = "1.87"
+default-run = "snapter"
+
+[lib]
+name = "snapter_lib"
+crate-type = ["rlib"]
+
+# The app.
+[[bin]]
+name = "snapter"
+path = "src/main.rs"
+
+# The console program for AI agents. The installer puts it beside the app.
+[[bin]]
+name = "snapter-cli"
+path = "src/bin/snapter-cli.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-autostart = "2"
+tauri-plugin-log = "2"
+# Opens the captures folder, a saved file and Windows Settings (used from Rust only).
+tauri-plugin-opener = "2"
+# System-wide shortcuts that start a capture.
+tauri-plugin-global-shortcut = "2"
+log = "0.4"
+# Same fern as tauri-plugin-log uses; `date-based` gives the daily log file.
+fern = { version = "0.7", features = ["date-based"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+# Images are encoded in Rust, off the UI thread (src/pixels.rs).
+png = "0.18"
+jpeg-encoder = { version = "0.7", features = ["simd"] }
+
+[target.'cfg(windows)'.dependencies]
+# The same version Tauri uses, so it is built once.
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Gdi",
+  "Win32_Security_Authorization",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_System_IO",
+  "Win32_System_LibraryLoader",
+  "Win32_System_Memory",
+  "Win32_System_Ole",
+  "Win32_System_Pipes",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
+
+# Pixel loops are far too slow without any optimization, so debug builds get some.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2

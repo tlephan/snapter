@@ -1,2 +1,147 @@
-# screenshot
-Screenshot utility app written in Rust, multi-platform.
+<img alt="App Icon" src="./app-icon.svg" width="100px" />
+
+# Snapter - Screenshots with a simple editor
+
+A fast, 100% local screenshot app for Windows. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop.
+
+![Snapter with a capture open: an arrow, a box, a callout, a highlight and blurred email addresses drawn on it](./docs/screenshot.png)
+
+Built with **Rust + Tauri 2**. Capturing, picking an area, the clipboard and the image files are native Rust; the editor is a dependency-free TypeScript page (about 24 KB of script gzipped).
+
+## Features
+
+- **One key for everything you point at.** `Print Screen` freezes the screen, then:
+  - drag to take an area. A magnifier shows the exact pixel, and the size is next to it;
+  - click to take the window under the pointer, or the whole screen when you click the desktop;
+  - press `Enter` to take the whole screen, use the arrow keys to move the pointer by one pixel (`Shift`: 10), and `Esc` to drop the drag or cancel.
+- **The whole screen, or the same area again.** `Ctrl+Print Screen` takes the screen the pointer is on. `Shift+Print Screen` takes the same area as last time, for a series of steps. *In 3 seconds*, *5 seconds* or *10 seconds* in the *Capture* menu and the tray menu leaves you time to open a menu first. Press `Print Screen` to stop waiting and capture right away.
+- **Copied right away.** Every capture goes to the clipboard, so you can paste it without touching the editor.
+- **A simple editor.**
+
+  | Tool | Key | |
+  | --- | --- | --- |
+  | Select | `V` | Move, resize and change what you drew |
+  | Arrow | `A` | Drag toward what you want to point at |
+  | Text | `T` | Click and type, with or without a background |
+  | Callout | `C` | A text box that points at something |
+  | Rectangle, ellipse, line | `R` `O` `L` | `Shift` for squares, circles and straight lines |
+  | Pen, highlighter | `P` `H` | Draw freely, or mark text |
+  | Step | `N` | 1, 2, 3… with every click |
+  | Blur | `B` | Makes an area unreadable |
+  | Crop | `X` | Drag the edges, then `Enter` |
+
+  Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. `Ctrl+A` selects everything you drew, to move, recolor, duplicate or delete it together.
+- **Nothing is final.** The capture itself is never changed: arrows can be moved, text rewritten and a crop undone, also weeks later.
+- **Your captures stay at hand** in a row along the bottom, and all together under *All captures*. The arrow next to it hides the row when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin.
+- **Copy or save the result.** `Ctrl+C` copies the picture with everything on it; `Ctrl+S` saves it as PNG or JPEG.
+- **Other pictures too.** Paste one (`Ctrl+V`), open a file (`Ctrl+O`) or drop it on the window.
+- **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.
+- **At home on your desktop.** Tray icon, optional *Start with Windows*, light and dark theme, several monitors with different scaling, and shortcuts you can change.
+- **Ready for AI agents,** if you want: tell one to look at your screenshot, and it sees your arrows and notes. See [AI agents](#ai-agents).
+- **Private.** No network access, no account, no telemetry. If Windows syncs your clipboard across your devices, it leaves out what Snapter copies.
+
+## Install
+
+Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no admin rights are needed, to `%LOCALAPPDATA%\Snapter\`. Snapter needs Windows 10 or 11 (x64). To update, install the new version over the old one; your captures stay where they are.
+
+**Coming from Snaparrow or Shotboard?** Those are earlier names of this app. Quit it from its tray icon before you start Snapter for the first time: your captures and settings then move over by themselves. Snapter installs beside the old app, so uninstall that one afterwards. If your scripts or agents use `snaparrow` or `snaparrow-cli`, change that to `snapter` and `snapter-cli`.
+
+## Shortcuts from any app
+
+| | Default |
+| --- | --- |
+| Capture an area or window | `Print Screen` |
+| Capture the whole screen | `Ctrl+Print Screen` |
+| Capture the same area again | `Shift+Print Screen` |
+
+They work while Snapter is running, also when it is only in the tray. Turn on *Settings → Start with Windows* to have them after every restart.
+
+Change them or turn them off in *Settings*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E`, or `Ctrl+Shift+F9` / `F10` / `F11`.
+
+- **Windows opens its Snipping Tool with `Print Screen`** on many computers. Settings then says so, with a link to the Windows setting that turns it off.
+- **Other screenshot apps**, such as Snagit, can listen to `Print Screen` without Windows knowing. Then both react. Change the key in one of them.
+
+## Command line
+
+A script, a macro key or a taskbar shortcut can start a capture. If the app is running, it gets the request.
+
+```text
+snapter --capture     pick an area, a window or a screen
+snapter --screen      take the screen the pointer is on
+snapter --repeat      take the same area as last time
+snapter --minimized   start in the tray
+snapter --help
+```
+
+The program is `%LOCALAPPDATA%\Snapter\snapter.exe`.
+
+## AI agents
+
+An agent that can run programs, such as Claude Code, can get your captures with `snapter-cli`. Mark up a capture and say *"look at my screenshot and fix what the arrow points at"*, or let the agent ask you to pick something.
+
+1. Turn on *Settings → AI agents → Let AI agents get your captures*. This also puts `snapter-cli` on your PATH.
+2. Open your terminal or editor again, so it knows the new PATH.
+3. Tell your agent about it, for example in `CLAUDE.md` or `AGENTS.md`:
+
+   ```text
+   When I mention a screenshot, run `snapter-cli latest` and open the PNG file it prints.
+   To see something on my screen, ask me with `snapter-cli pick`. More: `snapter-cli --help`.
+   ```
+
+```text
+snapter-cli latest          the newest capture, with your edits
+snapter-cli pick            asks you to pick an area, a window or a screen
+snapter-cli list            the newest captures, with their ids
+snapter-cli get <id>        one of them
+snapter-cli --help          all options and exit codes
+```
+
+`latest`, `pick` and `get` write a PNG file and print its path. Without `--out <file>`, it goes to `%TEMP%\snapter` and is deleted after a day, the next time an agent gets a picture. A picture larger than 2000 × 2000 pixels is made to fit, unless `--full` is given. `--json` prints the details for scripts.
+
+- **Snapter sends nothing itself, but an agent may.** What it gets usually goes to its AI provider. That is why this is off at first.
+- **Agents get the finished picture.** What you blurred or cropped away isn't in it, and there is no option to get the original. Window titles are left out unless the agent asks for them (`--titles`).
+- **You choose what `pick` shows.** The screen says that an AI agent asks, and `Esc` says no. The capture is kept with your others, but your clipboard and the editor stay as they are.
+- **This is no lock.** A program that runs as you can also read your files, including the library folder below.
+
+## Where your captures live
+
+```text
+%USERPROFILE%\.snapter\
+├── config.json              settings, tool styles and window placement
+├── library\                 one folder per capture, named after its date and time
+│   └── 20261224-153012-481\
+│       ├── image.png        the capture as it was taken
+│       ├── edits.json       what you drew on it, and the crop
+│       ├── picture-1.png    a picture you put on it, if it is a canvas
+│       ├── thumb.png        its preview
+│       └── info.json        its size, time and window title
+└── logs\                    one file per day, kept for 14 days
+```
+
+*Settings → Open folder* takes you there. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`.
+
+> **Blur and crop apply to what you copy and save, not to the library.** `image.png` and the pictures on a canvas still have everything in them. Share the copied or saved picture, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
+>
+> **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same.
+
+## Not included
+
+No scrolling capture, video, text recognition or uploads. Snapter is for Windows only: its capture code is written for Windows.
+
+## Development
+
+You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) 1.87 or later, and the Visual Studio C++ build tools.
+
+```powershell
+npm install
+npm run app:dev      # run with hot reload
+npm test             # UI unit tests
+npm run test:rust    # Rust tests
+npm run app:build    # release build + installer in target/release/bundle/nsis/
+```
+
+Set `SNAPTER_HOME` to a scratch folder while developing, to keep your own captures out of it. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works and [AGENTS.md](AGENTS.md) for the rules of the code. Changes are in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE)

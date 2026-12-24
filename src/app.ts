@@ -1,0 +1,815 @@
+// Ties the window together: the toolbar, the panel, the captures, and the editor between them.
+
+import { listen } from "@tauri-apps/api/event";
+import { api, errorText } from "./api";
+import { Editor, closeImages } from "./editor";
+import { Filmstrip } from "./filmstrip";
+import { icon, lineSample } from "./icons";
+import {
+  SIZE_RANGE,
+  hasColor,
+  hasFill,
+  hasLineStyle,
+  hasShadow,
+  isComplete,
+  parseDoc,
+  pictureFiles,
+  type Doc,
+  type DrawnType,
+  type Fill,
+  type LineStyle,
+} from "./model";
+import { flatten, thumbnail, type Images } from "./render";
+import { Saver } from "./saver";
+import { SettingsDialog } from "./settings";
+import { shortcutLabel } from "./shortcuts";
+import { shortDate } from "./time";
+import { LINE_STYLES, PALETTE, TOOLS, parseStyles, type ToolName } from "./tools";
+import type {
+  Bootstrap,
+  CaptureInfo,
+  CaptureMode,
+  Captured,
+  DrawRequest,
+  Pixels,
+  Settings,
+  ShortcutProblems,
+  ShortcutSetting,
+  Stored,
+} from "./types";
+import { byId, onChoice, setChoice, toast } from "./ui";
+
+/** What `saver.ts` needs to save a capture's edits, also after another one was opened. */
+interface Edits {
+  doc: Doc;
+  images: Images;
+  size: { w: number; h: number };
+}
+
+const SIZE_LABELS: Record<DrawnType, string> = {
+  arrow: "Width",
+  line: "Width",
+  rect: "Line width",
+  ellipse: "Line width",
+  pen: "Width",
+  marker: "Width",
+  text: "Text size",
+  callout: "Text size",
+  step: "Size",
+  blur: "Strength",
+};
+const GONE = "This capture is no longer in the library";
+
+export class App {
+  private editor!: Editor;
+  private strip!: Filmstrip;
+  private dialog!: SettingsDialog;
+  private settings!: Settings;
+  private openId: string | null = null;
+  /** Counts openings, so one that is overtaken by the next stops. */
+  private turn = 0;
+  private toolsTimer = 0;
+  /** Shows that there are more colors, and the chosen one if it isn't in the palette. */
+  private readonly customColor = document.createElement("button");
+
+  private readonly saver = new Saver<Edits>({
+    save: (id, edits) => this.saveEdits(id, edits),
+    isHopeless: (err) => errorText(err) === GONE,
+    onError: (err) => toast(`Couldn't save your changes, trying again: ${errorText(err)}`, { kind: "error" }),
+  });
+
+  async start(): Promise<void> {
+    // First, so that nothing is missed while the rest loads.
+    let ready = () => {};
+    const started = new Promise<void>((resolve) => (ready = resolve));
+    await Promise.all([
+      listen<Captured>("capture:new", (e) => void started.then(() => this.onCaptured(e.payload))),
+      listen<Stored>("capture:stored", (e) => void started.then(() => this.onStored(e.payload))),
+      listen<DrawRequest>("agent:draw", (e) => void started.then(() => this.drawForAgent(e.payload))),
+      listen("app:quit-requested", () => void this.quit()),
+    ]);
+
+    let data: Bootstrap;
+    try {
+      data = await api.bootstrap();
+    } catch (err) {
+      toast(`Snapter couldn't start properly: ${errorText(err)}`, { kind: "error", duration: 60_000 });
+      await api.appReady();
+      return;
+    }
+    this.settings = data.settings;
+    this.applyTheme();
+    this.editor = new Editor(byId<HTMLCanvasElement>("canvas"), byId<HTMLTextAreaElement>("text-box"), parseStyles(data.tools), {
+      onEdit: () => this.onEdit(),
+      onChange: () => this.showState(),
+      onStyles: () => this.keepStyles(),
+    });
+    this.strip = new Filmstrip(byId("shots"), {
+      onOpen: (id) => {
+        this.expandStrip(false);
+        void this.open(id);
+      },
+      onDelete: (id) => void this.deleteCapture(id),
+      loadMore: (id) => api.listCaptures(id),
+    });
+    this.strip.fill(data.captures, data.pageSize);
+    this.dialog = new SettingsDialog(data.settings, data, (settings, problems) => this.onSettings(settings, problems));
+    byId("data-dir").textContent = data.dataDir;
+    byId("version").textContent = data.version;
+    this.buildToolbar();
+    this.buildPanel();
+    this.wire();
+    this.showShortcuts(data);
+    this.showRow(data.settings.showCaptures);
+    this.showState();
+    ready();
+    // Unless a capture came in while starting, continue with the last one.
+    const latest = data.captures[0];
+    if (latest && this.turn === 0) await this.open(latest.id);
+    await api.appReady();
+  }
+
+  /* ---------------------------------------------------------------- captures */
+
+  private onCaptured({ capture, open }: Captured): void {
+    this.strip.add(capture, false);
+    if (!open) return;
+    this.expandStrip(false);
+    void this.open(capture.id, true).finally(() => api.showWindow());
+  }
+
+  private onStored({ id, copied, error }: Stored): void {
+    if (id) this.strip.refresh(id);
+    if (error) toast(id ? `The capture had a problem: ${error}` : `The capture failed: ${error}`, { kind: "error" });
+    else if (copied) this.say("Copied to the clipboard");
+  }
+
+  private async open(id: string, isNew = false): Promise<void> {
+    if (id === this.openId) return;
+    const turn = ++this.turn;
+    // What is being typed on the one before belongs to it.
+    this.editor.endTyping();
+    const saving = this.saver.flush();
+    try {
+      // A new capture has no edits, and must not wait for the ones of another.
+      if (!isNew) await saving;
+      const [pixels, json] = await Promise.all([api.loadImage(id), isNew ? null : api.loadEdits(id)]);
+      const image = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
+      // Edits that couldn't be saved yet are newer than the file.
+      const doc = this.saver.peek(id)?.doc ?? parseDoc(json, { w: pixels.width, h: pixels.height });
+      const images = { image, pictures: await this.loadPictures(id, doc) };
+      if (turn !== this.turn) return closeImages(images);
+      this.openId = id;
+      this.editor.open(pixels, images, doc);
+      this.strip.select(id);
+      this.showState();
+    } catch (err) {
+      if (turn !== this.turn) return;
+      if (errorText(err) === GONE) this.forget(id);
+      toast(`Couldn't open the capture: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
+  /** The pictures on a canvas. One that can't be loaded is left out: the rest still shows. */
+  private async loadPictures(id: string, doc: Doc): Promise<Images["pictures"]> {
+    const pictures: Images["pictures"] = new Map();
+    await Promise.all(
+      pictureFiles(doc).map(async (file) => {
+        try {
+          pictures.set(file, await api.loadPicture(id, file));
+        } catch (err) {
+          void api.log("warn", `can't load ${file} of ${id}: ${errorText(err)}`);
+          toast("A picture on this canvas couldn't be loaded.", { kind: "error" });
+        }
+      }),
+    );
+    return pictures;
+  }
+
+  private async newCanvas(): Promise<void> {
+    try {
+      const info = await api.newCanvas();
+      this.strip.add(info, true);
+      this.expandStrip(false);
+      await this.open(info.id, true);
+      // The panel then says what to do with it, and a pasted picture can be moved.
+      this.editor.setTool("select");
+    } catch (err) {
+      toast(`Couldn't make a canvas: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
+  private async deleteCapture(id: string): Promise<void> {
+    const capture = this.strip.info(id);
+    if (id === this.openId) this.editor.endTyping();
+    this.saver.forget(id);
+    // Off the window right away: Windows takes most of a second to fill the Recycle Bin.
+    this.forget(id);
+    await this.saver.flush();
+    try {
+      await api.deleteCapture(id);
+      toast("Moved to the Recycle Bin");
+    } catch (err) {
+      if (errorText(err) === GONE) return;
+      if (capture) this.strip.add(capture, true);
+      this.showState();
+      toast(errorText(err), { kind: "error" });
+    }
+  }
+
+  /** Takes a deleted capture off the window. */
+  private forget(id: string): void {
+    const next = this.strip.neighbor(id);
+    this.strip.remove(id);
+    if (id !== this.openId) return this.showState();
+    this.openId = null;
+    this.strip.select(null);
+    this.editor.close();
+    if (next) void this.open(next);
+  }
+
+  private capture(mode: CaptureMode, delay = 0): void {
+    this.editor.endTyping();
+    void api.capture(mode, delay);
+  }
+
+  /* ---------------------------------------------------------------- saving */
+
+  private onEdit(): void {
+    const images = this.editor.drawnOn;
+    if (!this.openId || !images) return;
+    this.saver.change(this.openId, { doc: this.editor.doc, images, size: this.editor.imageSize });
+  }
+
+  private async saveEdits(id: string, { doc, images, size }: Edits): Promise<void> {
+    let preview: Pixels | null = null;
+    try {
+      // Now: once another capture is open, this one's images are let go.
+      preview = thumbnail(size, images, doc);
+    } catch (err) {
+      void api.log("warn", `no new preview: ${errorText(err)}`);
+    }
+    await api.saveEdits(id, JSON.stringify(doc));
+    if (!preview) return;
+    await api.saveThumb(id, preview);
+    this.strip.refresh(id);
+  }
+
+  private keepStyles(): void {
+    clearTimeout(this.toolsTimer);
+    this.toolsTimer = window.setTimeout(() => void api.saveTools(this.editor.styles), 500);
+  }
+
+  private async quit(): Promise<void> {
+    void api.quitRequestReceived();
+    if (this.editor) {
+      this.editor.endTyping();
+      void api.saveTools(this.editor.styles);
+      if (!(await this.saver.flush())) {
+        await api.showWindow();
+        toast("Your last changes couldn't be saved.", {
+          kind: "error",
+          duration: 60_000,
+          action: "Quit anyway",
+          onAction: () => void api.quitApp(),
+        });
+        return;
+      }
+    }
+    await api.quitApp();
+  }
+
+  /* ---------------------------------------------------------------- results */
+
+  private async copy(): Promise<void> {
+    const image = this.editor.render();
+    if (!image) return;
+    try {
+      await api.copyImage(image);
+      this.say("Copied to the clipboard");
+    } catch (err) {
+      toast(`Couldn't copy: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
+  private async save(): Promise<void> {
+    const image = this.editor.render();
+    if (!image || !this.openId) return;
+    try {
+      const name = await api.saveImage(this.openId, image);
+      if (name) toast(`Saved ${name}`, { action: "Show in folder", onAction: () => void api.showSavedFile(), duration: 6000 });
+    } catch (err) {
+      toast(`Couldn't save: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
+  /** An AI agent asked for a capture, and the user allows that. */
+  private async drawForAgent({ request, id }: DrawRequest): Promise<void> {
+    try {
+      await api.drawn(request, await this.finished(id));
+    } catch (err) {
+      await api.notDrawn(request, errorText(err));
+    }
+  }
+
+  /** The finished picture of any capture. What the user has open, and is doing, stays as it is. */
+  private async finished(id: string): Promise<Pixels> {
+    const open = id === this.openId ? this.editor.peek() : null;
+    if (open) return open;
+    // Its last edits may be on their way to the disk. Those that can't be saved are still here.
+    await this.saver.flush();
+    const [pixels, json] = await Promise.all([api.loadImage(id, true), api.loadEdits(id)]);
+    const unsaved = this.saver.peek(id)?.doc;
+    const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
+    if (!unsaved && !isComplete(json, doc)) {
+      throw new Error("Some of what the user drew on this capture can't be read, so it may show what they hid.");
+    }
+    const image = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
+    const images = { image, pictures: await this.loadPictures(id, doc) };
+    try {
+      return flatten(pixels, images, doc);
+    } finally {
+      closeImages(images);
+    }
+  }
+
+  /** Adds a picture from a file or the clipboard as a new capture. */
+  private async importPicture(file: Blob): Promise<void> {
+    try {
+      const info: CaptureInfo = await api.importImage(await readPicture(file));
+      this.strip.add(info, true);
+      this.expandStrip(false);
+      await this.open(info.id, true);
+    } catch (err) {
+      this.onPictureError(err);
+    }
+  }
+
+  /** The open capture if it is a canvas, and not out of sight under all captures. */
+  private get canvasId(): string | null {
+    if (!this.openId || byId("strip").classList.contains("expanded")) return null;
+    return this.strip.info(this.openId)?.canvas ? this.openId : null;
+  }
+
+  /** A pasted or dropped picture goes onto the open canvas. Without one, it is a new capture. */
+  private async takePicture(file: Blob): Promise<void> {
+    const id = this.canvasId;
+    if (!id) return this.importPicture(file);
+    try {
+      const pixels = await readPicture(file);
+      const name = await api.addPicture(id, pixels);
+      const picture = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
+      if (id === this.openId) this.editor.addPicture(name, picture);
+      else picture.close();
+    } catch (err) {
+      this.onPictureError(err);
+    }
+  }
+
+  private onPictureError(err: unknown): void {
+    const unreadable = err instanceof DOMException;
+    toast(unreadable ? "This file isn't a picture Snapter can read." : errorText(err), { kind: "error" });
+  }
+
+  private async pasteFromMenu(): Promise<void> {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((t) => t.startsWith("image/"));
+        if (type) return await this.takePicture(await item.getType(type));
+      }
+      toast("There is no picture on the clipboard.");
+    } catch {
+      toast("Press Ctrl+V to paste the picture.");
+    }
+  }
+
+  /* ---------------------------------------------------------------- building */
+
+  private buildToolbar(): void {
+    byId("tools").append(
+      ...TOOLS.map((tool) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "btn quiet tool";
+        button.dataset.tool = tool.name;
+        button.title = `${tool.label} (${tool.key.toUpperCase()})`;
+        button.innerHTML = `${icon(tool.icon)}<span>${tool.label}</span>`;
+        return button;
+      }),
+    );
+    byId("tools").addEventListener("click", (e) => {
+      const name = (e.target as Element).closest<HTMLElement>(".tool")?.dataset.tool;
+      if (name) this.pickTool(name as ToolName);
+    });
+  }
+
+  private buildPanel(): void {
+    const swatches = byId("swatches");
+    swatches.append(
+      ...PALETTE.map(({ color, name }) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "swatch";
+        button.dataset.color = color;
+        button.title = name;
+        button.setAttribute("aria-label", name);
+        button.style.setProperty("--swatch", color);
+        return button;
+      }),
+    );
+    this.customColor.type = "button";
+    this.customColor.className = "swatch custom";
+    this.customColor.title = "Another color";
+    this.customColor.setAttribute("aria-label", "Another color");
+    swatches.append(this.customColor);
+    swatches.addEventListener("click", (e) => {
+      const color = (e.target as Element).closest<HTMLElement>("[data-color]")?.dataset.color;
+      if (color) this.editor.setStyle({ color });
+    });
+    const picker = byId<HTMLInputElement>("color-picker");
+    this.customColor.addEventListener("click", () => {
+      // The picker opens below this input. It is wide enough for it: below the button itself, at
+      // the edge of the window, most of the picker would be cut off.
+      picker.style.top = `${this.customColor.getBoundingClientRect().bottom}px`;
+      picker.showPicker();
+    });
+    picker.addEventListener("input", () => this.editor.setStyle({ color: picker.value }));
+    byId<HTMLInputElement>("size").addEventListener("input", (e) => {
+      this.editor.setStyle({ size: Number((e.target as HTMLInputElement).value) });
+    });
+    byId<HTMLInputElement>("shadow").addEventListener("change", (e) => {
+      this.editor.setStyle({ shadow: (e.target as HTMLInputElement).checked });
+    });
+    onChoice(byId("fill"), (fill) => this.editor.setStyle({ fill: fill as Fill }));
+    this.buildLineStyles();
+    byId("btn-duplicate").addEventListener("click", () => this.editor.duplicateSelected());
+    byId("btn-front").addEventListener("click", () => this.editor.restackSelected("front"));
+    byId("btn-back").addEventListener("click", () => this.editor.restackSelected("back"));
+    byId("btn-delete-item").addEventListener("click", () => this.editor.deleteSelected());
+    // A press on the panel must not end the text that is being typed: the color is for it.
+    byId("panel").addEventListener("pointerdown", (e) => {
+      const target = e.target as HTMLElement;
+      if (!byId("text-box").hidden && !target.matches("input")) e.preventDefault();
+    });
+  }
+
+  /** The list that opens below the line style's button, with every style drawn. */
+  private buildLineStyles(): void {
+    const list = byId("line-styles");
+    list.append(
+      ...LINE_STYLES.map(({ lineStyle, name }) => {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.value = lineStyle;
+        button.title = name;
+        button.setAttribute("aria-label", name);
+        button.innerHTML = lineSample(lineStyle, 149);
+        return button;
+      }),
+    );
+    onChoice(list, (lineStyle) => {
+      list.hidePopover();
+      this.editor.setStyle({ lineStyle: lineStyle as LineStyle });
+    });
+    list.addEventListener("beforetoggle", () => {
+      const at = byId("line-style").getBoundingClientRect();
+      list.style.left = `${at.left}px`;
+      list.style.top = `${at.bottom + 4}px`;
+      list.style.width = `${at.width}px`;
+    });
+    list.addEventListener("toggle", (e) => {
+      if (e.newState === "open") list.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
+    });
+    list.addEventListener("keydown", (e) => {
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (step === 0) return;
+      e.preventDefault();
+      const buttons = [...list.querySelectorAll("button")];
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      buttons.at((at + step) % buttons.length)?.focus();
+    });
+  }
+
+  private wire(): void {
+    const click = (id: string, f: () => void) => byId(id).addEventListener("click", f);
+    click("btn-capture", () => this.capture("area"));
+    click("btn-canvas", () => void this.newCanvas());
+    click("btn-empty-capture", () => this.capture("area"));
+    click("btn-empty-open", () => byId("file").click());
+    click("btn-undo", () => this.editor.undo());
+    click("btn-redo", () => this.editor.redo());
+    click("btn-copy", () => void this.copy());
+    click("btn-save", () => void this.save());
+    click("btn-settings", () => this.dialog.open());
+    click("btn-crop-apply", () => this.editor.endCrop(true));
+    click("btn-crop-cancel", () => this.editor.endCrop(false));
+    click("btn-crop-reset", () => this.editor.resetCrop());
+    click("btn-zoom", () => this.editor.zoomTo(1));
+    click("btn-zoom-in", () => this.editor.zoomBy(1.25));
+    click("btn-zoom-out", () => this.editor.zoomBy(0.8));
+    click("btn-fit", () => this.editor.fit());
+    click("btn-open-dir", () => void api.openDataDir());
+    click("btn-all", () => this.expandStrip(!byId("strip").classList.contains("expanded")));
+    click("btn-row", () => {
+      const showCaptures = byId("strip").classList.contains("collapsed");
+      this.showRow(showCaptures);
+      void this.dialog.save({ showCaptures });
+    });
+
+    const menu = byId("capture-menu");
+    menu.addEventListener("beforetoggle", () => {
+      const at = byId("btn-capture").getBoundingClientRect();
+      menu.style.left = `${at.left}px`;
+      menu.style.top = `${at.bottom + 4}px`;
+    });
+    menu.addEventListener("click", (e) => {
+      const button = (e.target as Element).closest<HTMLButtonElement>("button");
+      if (!button) return;
+      menu.hidePopover();
+      if (button.dataset.mode) this.capture(button.dataset.mode as CaptureMode, Number(button.dataset.delay ?? 0));
+      else if (button.id === "menu-canvas") void this.newCanvas();
+      else if (button.id === "menu-open") byId("file").click();
+      else void this.pasteFromMenu();
+    });
+
+    byId<HTMLInputElement>("file").addEventListener("change", (e) => {
+      const input = e.target as HTMLInputElement;
+      const file = input.files?.[0];
+      input.value = ""; // the same file can be opened again
+      if (file) void this.importPicture(file);
+    });
+    document.addEventListener("paste", (e) => {
+      if (isTyping(e.target)) return;
+      const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
+      if (file) void this.takePicture(file);
+    });
+    document.addEventListener("dragover", (e) => e.preventDefault());
+    document.addEventListener("drop", (e) => {
+      e.preventDefault();
+      const file = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith("image/"));
+      if (file) void this.takePicture(file);
+    });
+    document.addEventListener("contextmenu", (e) => {
+      if (!isTyping(e.target)) e.preventDefault();
+    });
+    document.addEventListener("keydown", (e) => this.onKey(e));
+    document.addEventListener("keyup", (e) => {
+      if (e.code === "Space") this.editor.setSpace(false);
+    });
+    window.addEventListener("blur", () => this.editor.setSpace(false));
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => this.editor.readTheme());
+  }
+
+  /* ---------------------------------------------------------------- keys */
+
+  private onKey(e: KeyboardEvent): void {
+    // Ctrl+R and F5 would load the page again, in the middle of a drawing.
+    if (e.key === "F5" || (e.ctrlKey && e.code === "KeyR")) e.preventDefault();
+    if (this.dialog.isOpen || isTyping(e.target)) return;
+    if (this.onCommandKey(e) || this.onPlainKey(e)) e.preventDefault();
+  }
+
+  private onCommandKey(e: KeyboardEvent): boolean {
+    if (!e.ctrlKey || e.altKey) return false;
+    const { editor } = this;
+    // By position for Z and Y would be wrong on other layouts, so by letter.
+    const actions: Record<string, () => void> = {
+      z: () => (e.shiftKey ? editor.redo() : editor.undo()),
+      y: () => editor.redo(),
+      c: () => void this.copy(),
+      s: () => void this.save(),
+      o: () => byId("file").click(),
+      n: () => {
+        // Held down, it would make one after the other.
+        if (!e.repeat) void this.newCanvas();
+      },
+      a: () => {
+        // Not what is out of sight, under all captures.
+        if (!byId("strip").classList.contains("expanded")) editor.selectAll();
+      },
+      d: () => editor.duplicateSelected(),
+      ",": () => this.dialog.open(),
+      "0": () => editor.fit(),
+      "1": () => editor.zoomTo(1),
+      "+": () => editor.zoomBy(1.25),
+      "=": () => editor.zoomBy(1.25),
+      "-": () => editor.zoomBy(0.8),
+    };
+    const action = actions[e.key.toLowerCase()];
+    action?.();
+    return action !== undefined;
+  }
+
+  private onPlainKey(e: KeyboardEvent): boolean {
+    if (e.ctrlKey || e.altKey || e.metaKey) return false;
+    // An open menu gets them: Esc closes it, and the arrow keys don't move what is behind it.
+    if (document.querySelector(":popover-open")) return false;
+    const { editor } = this;
+    const onButton = (e.target as Element).closest("button, input, [popover]") !== null;
+    if (e.key === "Escape") {
+      if (byId("strip").classList.contains("expanded")) this.expandStrip(false);
+      else editor.escape();
+      return true;
+    }
+    if (e.key === "Enter" && editor.cropSize && !onButton) {
+      editor.endCrop(true);
+      return true;
+    }
+    if (e.code === "Space" && !onButton) {
+      editor.setSpace(true);
+      return true;
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      editor.deleteSelected();
+      return true;
+    }
+    const step = e.shiftKey ? 10 : 1;
+    const moves: Record<string, [number, number]> = {
+      ArrowLeft: [-step, 0],
+      ArrowRight: [step, 0],
+      ArrowUp: [0, -step],
+      ArrowDown: [0, step],
+    };
+    const move = moves[e.key];
+    if (move && editor.selection.length > 0) {
+      editor.nudge(...move);
+      return true;
+    }
+    const tool = TOOLS.find((t) => t.key === e.key.toLowerCase());
+    if (tool) this.pickTool(tool.name);
+    return tool !== undefined;
+  }
+
+  private pickTool(tool: ToolName): void {
+    if (!this.editor.isOpen) return;
+    this.expandStrip(false);
+    this.editor.setTool(tool);
+  }
+
+  /* ---------------------------------------------------------------- showing */
+
+  private onSettings(settings: Settings, problems: ShortcutProblems): void {
+    this.settings = settings;
+    this.applyTheme();
+    this.editor.readTheme();
+    this.showShortcuts(problems);
+  }
+
+  private applyTheme(): void {
+    const { theme } = this.settings;
+    if (theme === "system") delete document.documentElement.dataset.theme;
+    else document.documentElement.dataset.theme = theme;
+  }
+
+  /** The shortcuts by the menu's entries and on the empty page. */
+  private showShortcuts(problems: ShortcutProblems): void {
+    const works = (shortcut: string) => shortcut !== "" && !problems.unavailableShortcuts.includes(shortcut);
+    for (const kbd of document.querySelectorAll<HTMLElement>("[data-shortcut]")) {
+      const shortcut = this.settings[kbd.dataset.shortcut as ShortcutSetting];
+      kbd.textContent = shortcutLabel(shortcut);
+      kbd.hidden = !works(shortcut);
+    }
+    const { captureShortcut } = this.settings;
+    byId("empty-key").textContent = shortcutLabel(captureShortcut);
+    byId("empty-shortcut").hidden = !works(captureShortcut);
+    const hint = works(captureShortcut) ? ` (${shortcutLabel(captureShortcut)} in any app)` : "";
+    byId("btn-capture").title = `Capture an area, a window or a screen${hint}`;
+  }
+
+  private expandStrip(expanded: boolean): void {
+    if (expanded) this.editor.endTyping();
+    byId("strip").classList.toggle("expanded", expanded);
+    byId("btn-all").setAttribute("aria-expanded", String(expanded));
+    if (expanded) void this.strip.loadIfNearEnd();
+  }
+
+  /** Shows the row of captures, or only the bar above it, which leaves more room for the picture. */
+  private showRow(shown: boolean): void {
+    byId("strip").classList.toggle("collapsed", !shown);
+    const button = byId("btn-row");
+    button.setAttribute("aria-expanded", String(shown));
+    button.title = shown ? "Hide the row of captures" : "Show the row of captures";
+    if (shown) this.strip.onShown();
+  }
+
+  private statusTimer = 0;
+
+  /** A short word at the bottom, for things that went as expected. */
+  private say(message: string): void {
+    const status = byId("status");
+    status.textContent = message;
+    status.classList.add("fresh");
+    clearTimeout(this.statusTimer);
+    this.statusTimer = window.setTimeout(() => {
+      status.classList.remove("fresh");
+      this.showState();
+    }, 3000);
+  }
+
+  /** Brings the toolbar, the panel and the status in line with the editor. */
+  private showState(): void {
+    const { editor } = this;
+    if (!editor || !this.strip) return;
+    const { isOpen, tool } = editor;
+    byId("empty").hidden = isOpen || !this.strip.isEmpty;
+    byId("panel").hidden = !isOpen;
+    byId("btn-row").hidden = this.strip.isEmpty;
+    byId<HTMLButtonElement>("btn-undo").disabled = !editor.canUndo;
+    byId<HTMLButtonElement>("btn-redo").disabled = !editor.canRedo;
+    for (const id of ["btn-copy", "btn-save", "btn-zoom", "btn-zoom-in", "btn-zoom-out", "btn-fit"]) {
+      byId<HTMLButtonElement>(id).disabled = !isOpen;
+    }
+    for (const button of document.querySelectorAll<HTMLButtonElement>(".tool")) {
+      button.disabled = !isOpen;
+      button.setAttribute("aria-pressed", String(isOpen && button.dataset.tool === tool));
+    }
+    byId("btn-zoom").textContent = isOpen ? `${Math.round(editor.zoom * 100)}%` : "";
+
+    const crop = editor.cropSize;
+    byId("crop-bar").hidden = !crop;
+    if (crop) byId("crop-size").textContent = `${crop.w} × ${crop.h}`;
+    if (!isOpen) {
+      byId("status").textContent = "";
+      return;
+    }
+    const { w, h } = editor.outputSize;
+    if (!byId("status").classList.contains("fresh")) byId("status").textContent = `${w} × ${h}`;
+    this.showPanel();
+  }
+
+  private showPanel(): void {
+    const { subject, tool } = this.editor;
+    byId("panel-info").hidden = subject !== null || tool === "crop";
+    byId("panel-style").hidden = subject === null && tool !== "crop";
+    const { count = 0, types = [] } = subject ?? {};
+    // Width and fill mean something else for each type, so a mix of them has neither.
+    const type = types.length === 1 ? types[0]! : null;
+    const shown = TOOLS.find((t) => t.name === (types[0] ?? tool));
+    byId("panel-title").textContent = count > 1 ? `${count} selected` : (shown?.label ?? "Picture");
+    byId("panel-hint").textContent = count > 1 ? "Drag one of them to move them all." : (shown?.hint ?? "");
+    byId("panel-hint").hidden = count === 1;
+    byId("field-item").hidden = count === 0;
+    byId("field-color").hidden = !types.some(hasColor);
+    byId("field-size").hidden = !type || type === "picture";
+    byId("field-line-style").hidden = types.length === 0 || !types.every(hasLineStyle);
+    if (byId("field-line-style").hidden) byId("line-styles").hidePopover();
+    byId("field-fill").hidden = !type || !hasFill(type);
+    byId("field-shadow").hidden = !types.some(hasShadow);
+    if (!subject) {
+      const info = this.openId ? this.strip.info(this.openId) : undefined;
+      byId("info-title").textContent = info?.title || (info?.canvas ? "Canvas" : "Capture");
+      byId("info-hint").textContent = info?.canvas
+        ? "Press Ctrl+V to put a picture on it, as many as you like. Then pick a tool above to draw."
+        : "Pick a tool above, or click something you drew to change it.";
+      byId("info-details").textContent = info ? `${info.width} × ${info.height}, ${shortDate(info.created)}` : "";
+      return;
+    }
+    const { style } = subject;
+    let known = false;
+    for (const swatch of byId("swatches").querySelectorAll<HTMLElement>("[data-color]")) {
+      const on = swatch.dataset.color === style.color.toLowerCase();
+      swatch.setAttribute("aria-pressed", String(on));
+      known ||= on;
+    }
+    if (style.color) {
+      byId<HTMLInputElement>("color-picker").value = style.color;
+      this.customColor.style.setProperty("--swatch", style.color);
+    }
+    this.customColor.classList.toggle("on", !known && style.color !== "");
+    byId<HTMLInputElement>("shadow").checked = style.shadow;
+    const lineStyle = LINE_STYLES.find((s) => s.lineStyle === style.lineStyle)!;
+    const lineButton = byId<HTMLButtonElement>("line-style");
+    lineButton.innerHTML = `${lineSample(style.lineStyle, 126)}${icon("chevron")}`;
+    lineButton.title = lineStyle.name;
+    lineButton.setAttribute("aria-label", `Line style: ${lineStyle.name}`);
+    // A solid shape has no outline.
+    lineButton.disabled = count < 2 && type !== null && hasFill(type) && style.fill === "solid";
+    setChoice(byId("line-styles"), style.lineStyle);
+    if (!type || type === "picture") return;
+    const [min, max] = SIZE_RANGE[type];
+    const size = byId<HTMLInputElement>("size");
+    size.min = String(min);
+    size.max = String(max);
+    size.value = String(style.size);
+    byId("size-label").textContent = SIZE_LABELS[type];
+    byId("size-value").textContent = String(style.size);
+    setChoice(byId("fill"), style.fill);
+    // Text is on a colored box or it isn't.
+    byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden = type === "text";
+    byId("fill-label").textContent = type === "text" ? "Background" : "Fill";
+  }
+}
+
+/** The pixels of a picture from a file or the clipboard. */
+async function readPicture(file: Blob): Promise<Pixels> {
+  const bitmap = await createImageBitmap(file);
+  const { width, height } = bitmap;
+  const ctx = new OffscreenCanvas(width, height).getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  return { width, height, data: ctx.getImageData(0, 0, width, height).data };
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === "text");
+}

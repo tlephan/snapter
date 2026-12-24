@@ -1,0 +1,108 @@
+# Checks every change to main and every pull request: the types, the tests, the lints and the
+# format, as listed in AGENTS.md under "Definition of done". The installer isn't built here:
+# build.yml does that, by hand or for a version tag.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# A newer push to the same branch or pull request takes the place of the run before it.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The page and its tests need only Node, so they run where runners start fastest.
+  ui:
+    name: UI
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - run: npm ci
+
+      - name: Typecheck and build
+        run: npm run build
+
+      - name: Test
+        run: npm test
+
+  # The app is Windows code, so Ubuntu checks and builds it for Windows: with Rust's GNU target,
+  # and MinGW-w64 as the linker and resource compiler. The app that people install is built with
+  # MSVC, on Windows (build.yml).
+  rust:
+    name: Rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-gnu
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --target "$CARGO_BUILD_TARGET" --no-self-update
+          rustup default stable
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-mingw-w64-x86-64
+
+      # Not from GitHub itself, so it is pinned: a tag can be moved to other code.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # Build output is at the project root (.cargo/config.toml), not in src-tauri/.
+          workspaces: src-tauri -> ../target
+          # Pull requests start from the cache of main and don't keep one of their own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Format
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+
+      # --locked: fails if Cargo.lock was left behind, for example by a version bump.
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Build
+        run: cargo build --locked --manifest-path src-tauri/Cargo.toml
+
+  # The tests call Windows itself (drawing, the registry, files in use), so they run there.
+  rust-tests:
+    name: Rust tests
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+
+      # As above.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> ../target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Test
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml

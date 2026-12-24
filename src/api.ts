@@ -1,0 +1,68 @@
+import { invoke } from "@tauri-apps/api/core";
+import type { AppliedSettings, Bootstrap, CaptureInfo, CaptureMode, Pixels, Settings } from "./types";
+
+/** Sends an image as raw bytes, with its size in headers (`image_of` in `commands.rs`). */
+function sendImage<T>(command: string, image: Pixels, id = ""): Promise<T> {
+  const bytes = new Uint8Array(image.data.buffer, image.data.byteOffset, image.data.byteLength);
+  return invoke<T>(command, bytes, {
+    headers: { "x-width": String(image.width), "x-height": String(image.height), "x-id": id },
+  });
+}
+
+/** Typed wrappers around the Rust commands in `src-tauri/src/commands.rs`. */
+export const api = {
+  bootstrap: () => invoke<Bootstrap>("bootstrap"),
+  capture: (mode: CaptureMode, delaySeconds = 0) => invoke<void>("capture", { mode, delaySeconds }),
+  listCaptures: (before: string) => invoke<CaptureInfo[]>("list_captures", { before }),
+  /** With `peek`, the capture that is open stays the open one. */
+  loadImage: async (id: string, peek = false): Promise<Pixels> => {
+    const buffer = await invoke<ArrayBuffer>("load_image", { id, peek });
+    const [width, height] = new Uint32Array(buffer, 0, 2);
+    return { width: width!, height: height!, data: new Uint8ClampedArray(buffer, 8) };
+  },
+  loadEdits: (id: string) => invoke<string | null>("load_edits", { id }),
+  saveEdits: (id: string, json: string) => invoke<void>("save_edits", { id, json }),
+  saveThumb: (id: string, image: Pixels) => sendImage<void>("save_thumb", image, id),
+  deleteCapture: (id: string) => invoke<void>("delete_capture", { id }),
+  importImage: (image: Pixels) => sendImage<CaptureInfo>("import_image", image),
+  newCanvas: () => invoke<CaptureInfo>("new_canvas"),
+  /** Keeps a picture for a canvas. Returns the name of its file. */
+  addPicture: (id: string, image: Pixels) => sendImage<string>("add_picture", image, id),
+  loadPicture: async (id: string, name: string): Promise<ImageBitmap> => {
+    const png = await invoke<ArrayBuffer>("load_picture", { id, name });
+    return createImageBitmap(new Blob([png], { type: "image/png" }));
+  },
+  copyImage: (image: Pixels) => sendImage<void>("copy_image", image),
+  saveImage: (id: string, image: Pixels) => sendImage<string | null>("save_image", image, id),
+  showSavedFile: () => invoke<void>("show_saved_file"),
+  openDataDir: () => invoke<void>("open_data_dir"),
+  openKeyboardSettings: () => invoke<void>("open_keyboard_settings"),
+  saveSettings: (settings: Settings) => invoke<AppliedSettings>("save_settings", { settings }),
+  pauseShortcuts: (paused: boolean) => invoke<void>("pause_shortcuts", { paused }),
+  saveTools: (tools: unknown) => invoke<void>("save_tools", { tools }),
+  appReady: () => invoke<void>("app_ready"),
+  showWindow: () => invoke<void>("show_window"),
+  /** The answers to `agent:draw`. */
+  drawn: (request: number, image: Pixels) => sendImage<void>("drawn", image, String(request)),
+  notDrawn: (request: number, error: string) => invoke<void>("not_drawn", { request, error }),
+  quitRequestReceived: () => invoke<void>("quit_request_received"),
+  quitApp: () => invoke<void>("quit_app"),
+  log: (level: "error" | "warn" | "info", message: string) =>
+    invoke<void>("log_frontend", { level, message }).catch(() => undefined),
+};
+
+/** Where a capture's preview is served from (`preview` in `lib.rs`). `version` makes it load again. */
+export function previewUrl(id: string, version: number): string {
+  return `http://capture.localhost/${id}?v=${version}`;
+}
+
+/** Commands reject with the Rust error rendered as a string. */
+export function errorText(err: unknown): string {
+  if (typeof err === "string") return err;
+  if (err instanceof Error) return err.message;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
+}

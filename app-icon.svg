@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7C5CF6"/>
+      <stop offset="1" stop-color="#4426B8"/>
+    </linearGradient>
+    <linearGradient id="arrow" gradientUnits="userSpaceOnUse" x1="352" y1="672" x2="602" y2="422">
+      <stop offset="0" stop-color="#FFC928"/>
+      <stop offset="1" stop-color="#FFE27A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="234" fill="url(#bg)"/>
+  <rect x="8" y="8" width="1008" height="1008" rx="226" fill="none" stroke="#fff" stroke-opacity="0.16" stroke-width="16"/>
+  <!-- the capture frame -->
+  <g fill="none" stroke="#fff" stroke-width="74" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M212 384V284a72 72 0 0 1 72-72h100"/>
+    <path d="M812 640v100a72 72 0 0 1-72 72H640"/>
+    <path d="M384 812H284a72 72 0 0 1-72-72V640"/>
+  </g>
+  <!-- the arrow you draw on it -->
+  <path d="M352 672 602 422" fill="none" stroke="url(#arrow)" stroke-width="92" stroke-linecap="round"/>
+  <path d="M500 318h206v206z" fill="#FFE27A" stroke="#FFE27A" stroke-width="56" stroke-linejoin="round"/>
+</svg>

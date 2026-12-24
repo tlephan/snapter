@@ -1,0 +1,98 @@
+# Tests the app and builds its Windows installer.
+#
+# - Run it by hand: Actions → Build → Run workflow. The installer is attached to the run.
+# - Push a version tag (git tag v0.1.0 && git push origin v0.1.0): the same build, then a draft
+#   release with the installer and that version's CHANGELOG section. Check it and publish it on
+#   the Releases page.
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Check that the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version $version in package.json"
+            exit 1
+          fi
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
+          rustup default stable
+
+      - run: npm ci
+
+      # The installer gets the versions in Cargo.lock. If it was left behind, this fails instead of
+      # taking whatever is newest.
+      - name: Get the Rust dependencies
+        run: cargo fetch --locked --manifest-path src-tauri/Cargo.toml
+
+      - name: Test
+        run: |
+          npm test
+          cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          npm run test:rust
+          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      # Typecheck, Vite build, release build and installer, then scripts/rename-installer.mjs.
+      - name: Build the installer
+        run: npm run app:build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: snapter-windows-x64
+          if-no-files-found: error
+          path: target/release/bundle/nsis/snapter_*-setup.exe
+
+  release:
+    name: Draft release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: installers
+          merge-multiple: true
+
+      - name: Create a draft release
+        env:
+          # gh reads GH_TOKEN on github.com and GH_ENTERPRISE_TOKEN on GitHub Enterprise.
+          GH_TOKEN: ${{ github.token }}
+          GH_ENTERPRISE_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          # This version's section of CHANGELOG.md, without its heading.
+          awk -v heading="## $version " 'index($0, heading) == 1 { on = 1; next } on && /^## / { exit } on' \
+            CHANGELOG.md > notes.md
+          find installers -type f -print0 | xargs -0 \
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag \
+              --title "Snapter $version" --notes-file notes.md

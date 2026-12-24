@@ -1,0 +1,166 @@
+# Architecture
+
+Snapter is a screenshot app for Windows with a simple editor. One Rust process captures the screen, lets the user pick an area, and owns the files; a WebView2 page is the editor. This document explains how the pieces fit together, the main flows, and why some less obvious choices were made. For features, see [README.md](README.md). The structure follows Stickyboard, its sibling app.
+
+## Goals that shape the design
+
+| Goal | Consequence |
+| --- | --- |
+| **Fast from the key press** | Capturing and picking are plain Win32 and GDI in Rust; no page is involved until there is something to edit. The app stays in the tray with its window loaded, so the editor only has to draw. Pixels reach it from memory, before any file is written. |
+| **Simple** | One key for areas, windows and screens. One window, one row of tools, one panel. |
+| **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. |
+| **100% local and private** | No network code, a strict CSP, and all data in one folder under the user profile. AI agents get nothing until the user allows it, and then only finished pictures. |
+
+## Overview
+
+```text
+┌───────────────────────────────────── snapter.exe ──────────────────────────────────────┐
+│                                                                                        │
+│  Rust core (src-tauri/src)                        Webview page (index.html + src/*.ts) │
+│  ┌──────────────────────────────┐   invoke()      ┌──────────────────────────────────┐ │
+│  │ commands.rs ◄────────────────┼─────────────────┤ api.ts ◄── app.ts ── saver.ts    │ │
+│  │                              │   events        │              │                   │ │
+│  │ capture/  overlay, screens   ├────────────────►│ editor.ts ── render.ts, model.ts │ │
+│  │ pixels.rs, clipboard.rs      │ capture:// img  │ filmstrip.ts, settings.ts        │ │
+│  │ library.rs, config.rs        ├────────────────►│ previews (<img>)                 │ │
+│  │ shortcuts.rs, tray.rs        │                 └──────────────────────────────────┘ │
+│  └──────────────────────────────┘                                                      │
+└────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+The installer puts a second, small program beside it: `snapter-cli.exe`, for AI agents. It asks the running app through a named pipe (see *Answering an AI agent*).
+
+A second launch is caught by `tauri-plugin-single-instance`: it hands its arguments to the running app and exits. That is also how `snapter --capture` reaches the app.
+
+## Backend modules (`src-tauri/src`)
+
+| Module | Responsibility |
+| --- | --- |
+| `lib.rs` | Entry point: parses the CLI, builds Tauri (plugins, commands, window events, the preview scheme, the navigation guard) and owns `AppState`. On exit it waits up to 10 s for writes in progress (`Writes`). |
+| `capture/mod.rs` | One capture from start to end, on a thread of its own: hide the window, freeze the screens, pick, hand the pixels to the editor, then encode, copy and store. |
+| `capture/screen.rs` | `Snapshot`: a picture of the screens (one GDI `BitBlt`), the monitors and their scaling, and the open windows with their titles. |
+| `capture/select.rs` | What the pointer means while picking: window under it, drag, screen. Pure, with tests. |
+| `capture/overlay.rs` | The full-screen window that shows the frozen picture, the lit target, the magnifier and the hint. |
+| `pixels.rs` | An RGBA image: PNG and JPEG encoding, the clipboard bitmap (`CF_DIB`) and previews. |
+| `clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs). |
+| `library.rs` | The captures on disk, one folder each. Ids come from the page, so anything that isn't exactly an id is refused. |
+| `save_dialog.rs` | The Windows *Save as* dialog, and file names made from window titles. |
+| `commands.rs` | The IPC surface. Thin; anything that encodes, reads or writes runs on a blocking thread. |
+| `config.rs` | `config.json`: settings, tool styles, window placement, last area. Tolerant of unknown and missing keys; written atomically. |
+| `shortcuts.rs` | System-wide shortcuts, stored as text such as `Ctrl+PrintScreen`. Picks free ones on the first start and reports the ones another app uses. |
+| `tray.rs` | Tray icon and menu, and the graceful quit request. |
+| `agent/server.rs` | Answers `snapter-cli`: checks that the user allows it, lists captures, has the page draw one, or has the user pick. |
+| `agent/program.rs` | `snapter-cli` itself (`src/bin/snapter-cli.rs`): arguments, help, exit codes, starting the app, and writing the PNG file. |
+| `agent/mod.rs`, `agent/pipe.rs` | The messages between the two, and the named pipe they go through. |
+| `agent/user_path.rs` | Puts the program's folder on the user's PATH, and takes it off again. |
+| `cli.rs`, `paths.rs`, `logs.rs`, `window_state.rs`, `error.rs` | Arguments; the data folder (and moving one from an earlier name into place) and atomic writes; one log per day, kept for 14 days; window placement and theme; `AppError`. |
+
+## Frontend modules (`src`)
+
+| Module | Responsibility |
+| --- | --- |
+| `app.ts` | Ties the window together: toolbar, panel, captures, keyboard, opening and quitting. |
+| `editor.ts` | The canvas: turns the pointer and keys into edits. Knows nothing about files or the rest of the window. |
+| `render.ts` | Draws a capture with its edits. The editor, the copied or saved picture and the previews all use it, so they are the same. |
+| `model.ts` | The document (`Doc`: items and crop) and its geometry: bounds, hit tests, handles, moving and resizing. Pure. |
+| `tools.ts` | The tools, their keys, and the style each was last used with. |
+| `history.ts` | Undo and redo: a list of documents that share what didn't change. Quick changes of the same kind (dragging a slider) are one step. |
+| `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
+| `view.ts` | Zoom and position of the picture. |
+| `filmstrip.ts` | The captures along the bottom, which can be hidden (`showCaptures` in the settings), and *All captures*. Loads 60 at a time. |
+| `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
+| `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
+
+`*.test.ts` files test the pure modules next to them.
+
+## Key flows
+
+### Taking a capture
+
+1. A shortcut, the tray, the command line or the *Capture* button calls `capture::start`. Only one capture runs at a time. If it came from the app's own window, that window hides first; with a shortcut it stays, because it may be what the user wants to capture. A capture with a delay waits first; a new request meanwhile takes its place.
+2. `Snapshot::take` copies the screens. This is the slowest step (about 10 ms per million pixels, spent inside Windows), so *whole screen* and *same area again* copy only what they need.
+3. For an area, `overlay::select` shows the picture, dimmed, in a window over all screens. The user picks on a still picture: menus and tooltips stay, and nothing moves meanwhile. Each mouse move redraws only the parts that changed, off screen first, so nothing flickers. What is lit before and after isn't one of them, so a large area is as quick to drag as a small one.
+4. The selected pixels go into `AppState::newest`, and `capture:new` tells the page. The page asks for them (`load_image`), draws, and then has the window shown (`show_window`), so the capture before it never flashes by. If the page is too slow, the window shows after 1.5 s anyway.
+5. Meanwhile the capture thread encodes the PNG, puts it on the clipboard, and writes `image.png` and `thumb.png`. `capture:stored` then tells the page, which loads the preview or shows what went wrong. Once `image.png` is there and the page has the pixels, `newest` lets go of them: the app is in the tray most of the time.
+
+All coordinates in `capture/` are physical pixels on the virtual desktop: the thread is per-monitor DPI aware, so screens with different scaling just work. They can be negative.
+
+### Editing
+
+The document is a list of items in the image's own pixels, plus a crop. Items are never changed in place. Each change makes a new `Doc`, goes into `History`, is drawn on the next frame, and is queued in `Saver`. Items are drawn in three layers (`layerOf` in `model.ts`): pictures, blurs, and everything else. Blur is computed from the captured image with the pictures on it, not from what is drawn over them. It takes the place of what it hides rather than being drawn on top: where a picture is see-through, so is its blur. The editor keeps the squares of each blur from frame to frame (`BlurCache`); finished pictures and previews always make them again.
+
+`Saver` writes `edits.json` and then a new preview. A failed save is retried until it works. *Copy* and *Save* draw the document at full size (`render.ts` → `flatten`) and send the raw pixels to Rust, which encodes them.
+
+### Blank canvas
+
+A canvas is a capture whose `image.png` is white, marked `canvas` in `info.json`; everything else works on it as usual. Pasting or dropping a picture while one is open calls `add_picture`, which keeps it as `picture-<n>.png` in the capture's folder, and adds a `picture` item with that name to the document. The pixels aren't in `edits.json`, which is written with every change. `app.ts` loads the files when the canvas is opened and hands them to the editor and `render.ts` together with the image (`Images`).
+
+### Answering an AI agent
+
+1. `snapter-cli` connects to the pipe. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
+2. `agent/server.rs` answers each connection on a thread of its own. It checks *Settings → AI agents* for every request. Pictures are drawn one after the other, however many are asked for at once.
+3. For a capture, it emits `agent:draw`. The page draws it with `render.ts` → `flatten` and sends the pixels back (`drawn`), so an agent sees what *Copy* would give. This leaves the open capture, and what is being typed on it, alone. After a start it first waits until the page is ready.
+4. For `pick`, it runs the overlay, with a hint that says who asks. The capture goes to the library, but not to the clipboard or the editor.
+5. The picture is made to fit in 2000 × 2000 pixels, unless the full size was asked for, and goes back as PNG. `snapter-cli` writes the file.
+
+The pipe's name comes from the data folder, so a test instance with its own `SNAPTER_HOME` has its own pipe. Requests and replies are one line of JSON each; the PNG follows its reply.
+
+### Close and quit
+
+The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then waits for captures that are still being written.
+
+### Shortcuts
+
+On the first start `choose_free` takes the first default that can be registered. Shortcuts are paused while Settings records a new one. *Print Screen* can be taken in two ways that registering doesn't reveal: Windows itself opens the Snipping Tool with it (read from the registry, shown in Settings with a link), and other screenshot apps may watch the keyboard directly.
+
+## IPC
+
+- **Images are raw bytes**, with their size in `x-width` and `x-height` headers. As JSON they would be several times larger. `load_image` answers with the width and height as two 32-bit numbers, then RGBA.
+- **Previews** are ordinary images from the app's own scheme, `http://capture.localhost/<id>?v=<n>`, answered by `lib.rs` → `preview`. `v` changes when the preview does.
+- **Events** from Rust: `capture:new`, `capture:stored`, `agent:draw`, `app:quit-requested`.
+
+## Data on disk
+
+```text
+%USERPROFILE%\.snapter\          (or SNAPTER_HOME)
+├── config.json
+├── library\<yyyymmdd-HHMMSS-mmm[-n]>\
+│   ├── image.png    written once
+│   ├── picture-<n>.png   pictures put on a canvas, written once
+│   ├── info.json    id, time, size, window title, whether it is a canvas
+│   ├── edits.json   {"version":1,"crop":…,"items":[…]}; the page's format. Rust only
+│   │                looks whether there is a crop or an item (`is_edited`)
+│   └── thumb.png    at most 360 × 240
+└── logs\snapter-YYYY-MM-DD.log
+```
+
+The app was called Shotboard in 0.1.0 and Snaparrow after that, and kept the same files in `.shotboard` and `.snaparrow`. At startup, `paths::move_legacy_root` renames that folder if there is no `.snapter` yet. If both are there, it takes Snaparrow's, which is newer. Windows refuses while the old app has its log open there, which is what we want: the app then uses the old folder where it is, and a later start moves it. Windows starts programs by their name, so *Start with Windows* is turned on again for the new one if the settings say so.
+
+There is no database: the folders are the list, and their names sort by time. A folder without `image.png` (the app was stopped while writing it) isn't listed. Deleting moves the folder to the Recycle Bin.
+
+## Security model
+
+- The page can call only the commands in `commands.rs`, plus listen to events (`capabilities/default.json`). It can't name files: captures are addressed by id, pictures on a canvas by a name that `is_picture` checks, and *Save* gets its path from the Windows dialog in Rust.
+- The CSP allows only the app's own scripts, styles and previews. The navigation guard keeps the window on the app's own page.
+- Images opened or pasted are decoded by the webview, in its sandbox. Rust decodes only its own `image.png` files, with a size limit, and passes a canvas's pictures on to the webview as they are.
+- AI agents are let in by the user (`agentAccess`, off by default). They get the finished picture, never `image.png`, and window titles only when they ask for them. The pipe accepts only the same Windows user and no other computers, and `snapter-cli` checks that the pipe belongs to that user: another one could have made it first, and answer with anything. The app gets no file path from it: `snapter-cli` writes the file. This keeps an agent from getting more than the user expects; it can't keep out a program that reads the user's files itself.
+- What goes on the clipboard is marked as not to be uploaded (`CanUploadToCloudClipboard`), because Windows can sync the clipboard to other devices. The clipboard history is local and still gets it.
+- Captures are not encrypted. They are as private as the user's Windows account.
+- Blur averages the area into coarse squares, so the copied or saved picture no longer has the details. The library keeps the original on purpose, and the README says so.
+
+## Testing
+
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, shortcuts, CLI, and for AI agents the arguments, the messages, the pipe and the PATH.
+- **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts, dates. They run in Node without a page.
+- **By hand**: the overlay on several monitors, the clipboard in other programs, the tray, and `snapter-cli` with the app running and not running.
+
+GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag.
+
+## Extending
+
+- **A tool:** add its item type to `model.ts` (creation, bounds, hit test, handles), draw it in `render.ts`, list it in `tools.ts` with a free key, and give it an icon. Older `edits.json` files must still open; `version` changes only if they can't.
+- **A setting:** field in `config.rs` → `Settings` (with its default) and in `types.ts`, a control in `index.html`, and a line in `settings.ts`. Apply it in `commands.rs` → `apply_settings` if it affects the OS.
+- **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
+- **A command-line option:** `cli.rs` (parser, help and tests) and the README.
+- **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.
+- **Another OS:** `capture/`, `clipboard.rs`, `save_dialog.rs` and `library.rs` → `recycle` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.

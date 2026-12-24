@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Snapter: screenshots with a simple editor, for Windows</title>
+<meta name="description" content="A fast screenshot app for Windows. Press a key, drag over what you want, and it is on your clipboard and open in a simple editor with arrows, text, callouts, blur and crop. Everything stays on your computer.">
+<meta property="og:title" content="Snapter: screenshots with a simple editor">
+<meta property="og:description" content="Take a screenshot, mark it up, paste it. Fast, free and private, for Windows 10 and 11.">
+<meta property="og:type" content="website">
+<meta name="theme-color" content="#4a2fc2">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1024 1024'%3E%3Crect width='1024' height='1024' rx='234' fill='%235b3fd6'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='74' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M212 384V284a72 72 0 0 1 72-72h100M812 640v100a72 72 0 0 1-72 72H640M384 812H284a72 72 0 0 1-72-72V640'/%3E%3C/g%3E%3Cpath d='M352 672 602 422' stroke='%23ffc928' stroke-width='92' stroke-linecap='round'/%3E%3Cpath d='M500 318h206v206z' fill='%23ffc928' stroke='%23ffc928' stroke-width='56' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#ffffff, #14111f);
+  --tint: light-dark(#f3f0fd, #1d182e);
+  --ink: light-dark(#1a1530, #f2effc);
+  --soft: light-dark(#575170, #b5aecd);
+  --line: light-dark(#ddd7f0, #37304f);
+  --link: light-dark(#4a2fc2, #c0b1ff);
+  --violet: light-dark(#4a2fc2, #3b2599);
+  --gold: #ffc928;
+  --gold-ink: #221a05;
+  --red: #e5322d;
+}
+* { box-sizing: border-box; min-width: 0; }
+html { scroll-behavior: smooth; scroll-padding-top: 84px; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; overflow-x: clip; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol, dl, dd, figure { margin: 0; padding: 0; }
+h1, h2, h3 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; text-wrap: balance; }
+h2 { font-size: clamp(30px, 3.6vw, 44px); line-height: 1.1; letter-spacing: -.02em; }
+h3 { font-size: 22px; line-height: 1.25; letter-spacing: -.01em; }
+img, video, svg { display: block; max-width: 100%; }
+img, video { height: auto; }
+a { color: var(--link); }
+:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; border-radius: 6px; }
+section:not(.violet) :focus-visible { outline-color: var(--link); }
+.wrap { width: min(1160px, 100% - 40px); margin-inline: auto; }
+.band { padding-block: clamp(64px, 8vw, 112px); }
+.tint { background: var(--tint); }
+.violet { background: var(--violet); color: #fff; }
+.lead { margin-top: 16px; max-width: 62ch; color: var(--soft); font-size: 19px; }
+.skip { position: absolute; left: 16px; top: -60px; z-index: 9; padding: 10px 16px; background: var(--gold); color: var(--gold-ink); }
+.skip:focus { top: 12px; }
+
+/* buttons */
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 10px; min-height: 52px; padding: 0 26px; border-radius: 10px; font-weight: 600; text-decoration: none; transition: background-color .15s; }
+.gold { background: var(--gold); color: var(--gold-ink); }
+.gold:hover { background: #ffd85e; }
+.ghost { color: #fff; box-shadow: inset 0 0 0 2px rgb(255 255 255 / .5); }
+.ghost:hover { background: rgb(255 255 255 / .12); }
+
+/* top */
+.nav { position: sticky; top: 0; z-index: 5; background: var(--violet); color: #fff; }
+.nav .wrap { display: flex; align-items: center; gap: 28px; height: 68px; }
+.nav a { color: #fff; text-decoration: none; }
+.brand { display: flex; align-items: center; gap: 10px; margin-right: auto; font-size: 20px; font-weight: 700; }
+.nav nav { display: flex; gap: 26px; font-size: 16px; }
+.nav nav a { padding: 10px 0; }
+.nav nav a:hover { text-decoration: underline; text-underline-offset: 6px; text-decoration-thickness: 2px; }
+.nav .btn { min-height: 44px; padding-inline: 18px; color: var(--gold-ink); font-size: 16px; }
+
+.hero { padding-top: clamp(36px, 5vw, 72px); background: linear-gradient(var(--violet) calc(100% - 300px), var(--bg) 0); color: #fff; }
+.intro { display: grid; grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); gap: 32px 56px; align-items: end; }
+h1 { font-size: clamp(42px, 6vw, 76px); line-height: 1.02; letter-spacing: -.035em; }
+h1 span { display: block; }
+.intro p { font-size: 19px; color: #ece7ff; }
+.cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 24px; }
+.intro .fine { margin-top: 16px; font-size: 15px; color: #d6ccff; }
+
+/* the video, in the capture frame of the logo */
+.film { position: relative; margin-top: clamp(64px, 7vw, 96px); padding-bottom: 28px; }
+.film .box { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #2a1c4d; box-shadow: 0 24px 60px rgb(20 10 60 / .38); }
+.film video { width: 100%; height: 100%; }
+.corner { position: absolute; width: 72px; height: 72px; border: 10px solid #fff; pointer-events: none; }
+.tl { left: -22px; top: -22px; border-right: 0; border-bottom: 0; border-top-left-radius: 26px; }
+.bl { left: -22px; bottom: 6px; border-color: light-dark(#4a2fc2, #7b61ee); border-right: 0; border-top: 0; border-bottom-left-radius: 26px; }
+.br { right: -22px; bottom: 6px; border-color: light-dark(#4a2fc2, #7b61ee); border-left: 0; border-top: 0; border-bottom-right-radius: 26px; }
+.point { position: absolute; right: -72px; top: -104px; width: 132px; pointer-events: none; }
+.play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; border: 0; background: rgb(24 12 66 / .08); cursor: pointer; font: inherit; }
+.play span { display: flex; align-items: center; gap: 14px; padding: 16px 30px 16px 24px; border-radius: 99px; background: var(--gold); color: var(--gold-ink); font-size: 19px; font-weight: 700; box-shadow: 0 10px 30px rgb(0 0 0 / .35); transition: transform .15s; }
+.play:hover span { transform: scale(1.04); }
+.jump { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 20px; }
+.jump p { margin-right: 6px; color: var(--soft); }
+.jump button { min-height: 44px; padding: 0 16px; border: 1px solid var(--line); border-radius: 99px; background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; cursor: pointer; }
+.jump button:hover { border-color: var(--link); }
+.jump button[aria-current] { border-color: transparent; background: var(--violet); color: #fff; }
+
+/* how it works */
+.steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px; margin-top: 48px; list-style: none; }
+.steps svg { width: 100%; border-radius: 12px; }
+.steps h3 { display: flex; align-items: center; gap: 12px; margin-top: 22px; }
+.badge { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border: 3px solid #fff; border-radius: 50%; background: var(--red); color: #fff; font-size: 17px; font-weight: 700; box-shadow: 0 2px 6px rgb(0 0 0 / .3); }
+.steps p { margin-top: 8px; color: var(--soft); }
+
+/* features */
+.pair { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 32px 64px; align-items: center; }
+.pair + .pair { margin-top: clamp(64px, 8vw, 104px); }
+.pair.flip { grid-template-columns: minmax(0, 7fr) minmax(0, 5fr); }
+.pair.flip .say { order: 2; }
+.pair h2 { font-size: clamp(27px, 3vw, 36px); }
+.pair p { margin-top: 14px; color: var(--soft); }
+.shot { overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 14px 40px rgb(30 15 90 / .13); }
+.shot img { width: 100%; }
+.compare { position: relative; }
+.compare .after { position: absolute; inset: 0; clip-path: inset(0 0 0 var(--at, 45%)); }
+.compare i { position: absolute; top: 0; bottom: 0; left: var(--at, 45%); width: 4px; margin-left: -2px; background: var(--violet); pointer-events: none; }
+.compare i::after { content: ""; position: absolute; top: 50%; left: 50%; width: 44px; height: 44px; translate: -50% -50%; border: 4px solid #fff; border-radius: 50%; background: var(--violet) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23fff' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m9 7-5 5 5 5M15 7l5 5-5 5'/%3E%3C/svg%3E") center / 24px no-repeat; box-shadow: 0 3px 10px rgb(0 0 0 / .35); }
+.compare input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; touch-action: pan-y; }
+.compare:has(input:focus-visible) { outline: 3px solid var(--link); outline-offset: 3px; }
+
+/* tools */
+.tools { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 48px; margin-top: 40px; list-style: none; }
+.tools li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; gap: 2px 14px; align-items: center; padding: 18px 0; border-top: 1px solid var(--line); }
+.tools svg { grid-row: span 2; align-self: start; margin-top: 2px; color: var(--link); }
+.tools b { font-size: 18px; }
+.tools p { grid-column: 2 / -1; color: var(--soft); font-size: 16px; line-height: 1.45; }
+kbd { display: inline-block; min-width: 30px; padding: 2px 9px; border: 1px solid var(--line); border-bottom-width: 3px; border-radius: 6px; background: var(--bg); color: var(--ink); font: 600 15px/1.5 "Segoe UI", system-ui, sans-serif; text-align: center; white-space: nowrap; }
+
+/* shortcuts */
+.keys { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 40px 64px; margin-top: 40px; }
+.keys dl { margin-top: 14px; }
+.keys dl div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 20px; padding: 13px 0; border-top: 1px solid var(--line); }
+.keys + p { margin-top: 28px; color: var(--soft); }
+
+/* private */
+.facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 32px 48px; margin-top: 44px; list-style: none; }
+.facts li { padding-top: 20px; border-top: 3px solid var(--gold); color: #e4dcff; }
+.facts b { display: block; margin-bottom: 6px; color: #fff; font-size: 21px; line-height: 1.3; }
+
+/* questions */
+.ask { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: 32px 64px; }
+details { border-top: 1px solid var(--line); }
+details:last-child { border-bottom: 1px solid var(--line); }
+summary { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 18px 0; font-size: 19px; font-weight: 600; cursor: pointer; list-style: none; }
+summary::-webkit-details-marker { display: none; }
+summary::after { content: ""; flex: none; width: 11px; height: 11px; margin: -5px 5px 0 0; border: solid var(--link); border-width: 0 3px 3px 0; rotate: 45deg; }
+details[open] summary::after { margin-top: 5px; rotate: 225deg; }
+details p { padding-bottom: 20px; max-width: 66ch; color: var(--soft); }
+
+/* download */
+.get { background: var(--gold); color: var(--gold-ink); }
+.get .wrap { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px 48px; align-items: center; }
+.get p { margin-top: 12px; max-width: 56ch; font-size: 19px; }
+.get .btn { min-height: 60px; background: #2f1c86; color: #fff; font-size: 19px; }
+.get .btn:hover { background: #3f27ab; }
+.get :focus-visible { outline-color: #2f1c86 !important; }
+footer { padding-block: 32px; color: var(--soft); font-size: 15px; }
+footer .wrap { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 32px; }
+
+@media (max-width: 1340px) { .tl, .bl { left: -12px; } .br { right: -12px; } .corner { width: 56px; height: 56px; border-width: 8px; } .point { right: -14px; width: 84px; top: -66px; } }
+@media (max-width: 900px) {
+  .nav nav { display: none; }
+  .intro, .pair, .pair.flip, .ask, .get .wrap { grid-template-columns: minmax(0, 1fr); }
+  .pair.flip .say { order: 0; }
+  .steps { grid-template-columns: minmax(0, 1fr); gap: 44px; max-width: 520px; }
+  .tools { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .facts { grid-template-columns: minmax(0, 1fr); }
+  .hero { background: linear-gradient(var(--violet) calc(100% - 260px), var(--bg) 0); }
+}
+@media (max-width: 600px) {
+  body { font-size: 16px; }
+  .tools, .keys { grid-template-columns: minmax(0, 1fr); }
+  .corner { width: 40px; height: 40px; border-width: 6px; } .tl { left: -8px; top: -12px; border-top-left-radius: 18px; } .bl, .br { bottom: 16px; } .bl { left: -8px; border-bottom-left-radius: 18px; } .br { right: -8px; border-bottom-right-radius: 18px; }
+  .point { width: 56px; top: -46px; right: -10px; }
+  .play span { padding: 11px 20px 11px 16px; font-size: 16px; }
+  .cta .btn, .get .btn { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } * { transition: none !important; } }
+</style>
+</head>
+<body>
+<a class="skip" href="#demo">Skip to the demo</a>
+
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Snapter, back to the top">
+      <svg width="34" height="34" viewBox="0 0 1024 1024" aria-hidden="true"><rect width="1024" height="1024" rx="234" fill="#6f52ee"/><g fill="none" stroke="#fff" stroke-width="74" stroke-linecap="round" stroke-linejoin="round"><path d="M212 384V284a72 72 0 0 1 72-72h100M812 640v100a72 72 0 0 1-72 72H640M384 812H284a72 72 0 0 1-72-72V640"/></g><path d="M352 672 602 422" stroke="#ffc928" stroke-width="92" stroke-linecap="round"/><path d="M500 318h206v206z" fill="#ffc928" stroke="#ffc928" stroke-width="56" stroke-linejoin="round"/></svg>
+      Snapter
+    </a>
+    <nav aria-label="Main">
+      <a href="#how">How it works</a>
+      <a href="#features">Features</a>
+      <a href="#keys">Shortcuts</a>
+      <a href="#private">Privacy</a>
+      <a href="#questions">Questions</a>
+    </nav>
+    <a class="btn gold" href="#download">Download</a>
+  </div>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="wrap">
+    <div class="intro">
+      <h1><span>Take a screenshot.</span> <span>Mark it up.</span> <span>Paste it.</span></h1>
+      <div>
+        <p>Snapter is a fast screenshot app for Windows with a simple editor. Press a key and drag over what you want. It's on your clipboard right away, and open to draw on.</p>
+        <div class="cta">
+          <a class="btn gold" href="snapter_x64-setup.exe" download>Download for Windows</a>
+          <a class="btn ghost" href="#demo" id="watch">Watch the demo</a>
+        </div>
+        <p class="fine">Free. Windows 10 and 11. 2.6 MB.</p>
+      </div>
+    </div>
+
+    <div class="film" id="demo">
+      <div class="box">
+        <video id="video" src="demo.mp4" poster="demo-poster.jpg" width="1920" height="1080" controls playsinline preload="metadata" aria-label="Snapter demo, 70 seconds, with captions and no sound">
+          Your browser can't play this video. <a href="demo.mp4">Download it</a> instead.
+        </video>
+      </div>
+      <div class="corner tl"></div><div class="corner bl"></div><div class="corner br"></div>
+      <svg class="point" viewBox="0 0 132 132" aria-hidden="true"><path d="M20 112 82 50" stroke="#ffc928" stroke-width="24" stroke-linecap="round"/><path d="M56 24h52v52z" fill="#ffc928" stroke="#ffc928" stroke-width="16" stroke-linejoin="round"/></svg>
+    </div>
+    <div class="jump" id="jump" hidden><p id="jump-label">Jump to</p></div>
+  </div>
+</section>
+
+<section class="band" id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li>
+        <svg viewBox="0 0 360 220" role="img" aria-label="A dimmed screen with one area selected">
+          <rect width="360" height="220" fill="#8f7fe0"/><rect x="34" y="26" width="292" height="168" rx="8" fill="#fff"/><path d="M34 34a8 8 0 0 1 8-8h276a8 8 0 0 1 8 8v16H34z" fill="#d9d2f7"/>
+          <g id="chart"><rect x="58" y="70" width="110" height="10" rx="5" fill="#3a2d6b"/><rect x="58" y="142" width="26" height="30" fill="#93b8fb"/><rect x="92" y="124" width="26" height="48" fill="#93b8fb"/><rect x="126" y="130" width="26" height="42" fill="#93b8fb"/><rect x="160" y="100" width="26" height="72" fill="#2f62e6"/></g>
+          <rect x="222" y="72" width="80" height="8" rx="4" fill="#cfc8ea"/><rect x="222" y="90" width="64" height="8" rx="4" fill="#cfc8ea"/><rect x="222" y="108" width="72" height="8" rx="4" fill="#cfc8ea"/>
+          <path d="M0 0h360v220H0zM46 58v126h154V58z" fill="#160d3c" fill-opacity=".62"/><rect x="46" y="58" width="154" height="126" fill="none" stroke="#fff" stroke-width="2.5"/>
+          <rect x="46" y="32" width="84" height="21" rx="5" fill="#1a1530"/><text x="88" y="47" fill="#fff" font-size="12.500" font-weight="600" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">616 × 504</text>
+          <circle cx="250" cy="162" r="37" fill="#fff" stroke="#ffc928" stroke-width="5"/><path d="M216 162h68M250 128v68" stroke="#e5322d" stroke-width="2"/><rect x="243" y="155" width="14" height="14" fill="none" stroke="#1a1530" stroke-width="2.500"/>
+        </svg>
+        <h3><span class="badge">1</span>Press <kbd>Print Screen</kbd></h3>
+        <p>The screen freezes. Drag to take an area, click to take a window, or press Enter for the whole screen. A magnifier shows the exact pixel.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 360 220" role="img" aria-label="The capture with an arrow and a callout on it">
+          <rect width="360" height="220" fill="#ffc928"/><rect x="58" y="24" width="244" height="172" rx="8" fill="#fff"/>
+          <rect x="80" y="46" width="112" height="11" rx="5.500" fill="#3a2d6b"/><path d="M82 174h30v-34H82zM122 174h30v-56h-30zM162 174h30v-48h-30z" fill="#93b8fb"/><path d="M202 174h30V92h-30z" fill="#2f62e6"/>
+          <path d="M284 60 245 84" stroke="#e5322d" stroke-width="7" stroke-linecap="round"/><path d="m233 91 11-20 10 17z" fill="#e5322d" stroke="#e5322d" stroke-width="3" stroke-linejoin="round"/>
+          <path d="m233 118 46 14-23 24z" fill="#1e7be0"/><rect x="246" y="130" width="104" height="36" rx="8" fill="#1e7be0"/><text x="298" y="154" fill="#fff" font-size="17" font-weight="600" text-anchor="middle" font-family="Segoe UI, system-ui, sans-serif">Best month</text>
+        </svg>
+        <h3><span class="badge">2</span>Mark it up</h3>
+        <p>Point with an arrow, explain with a callout, number the steps, blur what's private. Skip this when the plain picture is enough.</p>
+      </li>
+      <li>
+        <svg viewBox="0 0 360 220" role="img" aria-label="The marked-up capture pasted into a chat">
+          <rect width="360" height="220" fill="#5b3fd6"/><rect x="40" y="22" width="280" height="198" fill="#fff"/><circle cx="68" cy="52" r="13" fill="#ffc928"/><rect x="92" y="38" width="128" height="27" rx="13" fill="#ece7fb"/><rect x="106" y="48" width="98" height="7" rx="3.500" fill="#a79dcc"/>
+          <rect x="136" y="78" width="164" height="108" rx="12" fill="#ddd4fb"/><rect x="146" y="88" width="144" height="88" rx="5" fill="#fff"/><path d="M160 166h16v-20h-16zM182 166h16v-32h-16zM204 166h16v-27h-16z" fill="#93b8fb"/><path d="M226 166h16v-50h-16z" fill="#2f62e6"/><path d="m272 100-20 12" stroke="#e5322d" stroke-width="4.500" stroke-linecap="round"/><path d="m244 116 7-12 6 10z" fill="#e5322d" stroke="#e5322d" stroke-width="2" stroke-linejoin="round"/>
+          <rect x="56" y="198" width="248" height="22" fill="#f3f0fd"/><rect x="68" y="205" width="70" height="7" rx="3.500" fill="#c4bbe2"/>
+        </svg>
+        <h3><span class="badge">3</span>Paste it</h3>
+        <p>Every capture is copied as you take it. After drawing, <kbd>Ctrl+C</kbd> copies it with everything on it, or save it as PNG or JPEG.</p>
+      </li>
+    </ol>
+  </div>
+</section>
+
+<section class="band tint" id="features">
+  <div class="wrap">
+    <div class="pair">
+      <div class="say"><h2>Blur what nobody should read</h2><p>Drag over names, emails or numbers before you share the picture. Pick how strong the blur is, and highlight the part that matters.</p><p>Move the handle to compare.</p></div>
+      <div class="shot compare"><img src="images/table-before.webp" width="632" height="314" alt="A table of orders with readable email addresses" loading="lazy"><img class="after" src="images/table-after.webp" width="632" height="314" alt="The same table with the email addresses blurred and one row highlighted" loading="lazy"><i></i><input type="range" id="compare" min="0" max="100" value="45" aria-label="Compare before and after"></div>
+    </div>
+    <div class="pair flip">
+      <div class="say"><h2>Number the steps</h2><p>Click once for 1, again for 2, again for 3. Good for guides, bug reports and "click here, then here".</p><p>To capture the same area again for the next step, press <kbd>Shift+Print Screen</kbd>.</p></div>
+      <div class="shot"><img src="images/steps.webp" width="734" height="500" alt="A form with the numbers 1, 2 and 3 placed on its fields" loading="lazy"></div>
+    </div>
+    <div class="pair">
+      <div class="say"><h2>Put several pictures together</h2><p>Start with a blank canvas and paste as many pictures as you like. Move them, resize them, stack them, and draw across all of them.</p></div>
+      <div class="shot"><img src="images/canvas.webp" width="1116" height="470" alt="Two charts on one canvas, with an arrow and the words Best month so far" loading="lazy"></div>
+    </div>
+    <div class="pair flip">
+      <div class="say"><h2>Change your mind later</h2><p>Your drawing never changes the capture itself. Move an arrow, rewrite a text or bring back what you cropped, even weeks later.</p><p>Every capture is kept, and edits are saved as you make them. Deleted ones go to the Recycle Bin.</p></div>
+      <div class="shot"><img src="images/crop.webp" width="1200" height="685" alt="Cropping a capture: the part outside the frame is dimmed but still there" loading="lazy"></div>
+    </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="wrap">
+    <h2>One key for each tool</h2>
+    <p class="lead">Each tool remembers its color, size and style, so the next arrow looks like the last one.</p>
+    <ul class="tools">
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5M10 5h9v9"/></svg><b>Arrow</b><kbd>A</kbd><p>Points at the thing you mean</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7V5h14v2M12 5v14M9 19h6"/></svg><b>Text</b><kbd>T</kbd><p>With or without a background</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-7l-5 5v-5H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></svg><b>Callout</b><kbd>C</kbd><p>A text box that points at something</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg><b>Box</b><kbd>R</kbd><p>Hold Shift for a square</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="9" ry="7"/></svg><b>Ellipse</b><kbd>O</kbd><p>Hold Shift for a circle</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19 19 5"/></svg><b>Line</b><kbd>L</kbd><p>Hold Shift to keep it straight</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20c2-6 4-10 6-10s-1 6 1 6 3-4 5-4 1 3 4 3"/></svg><b>Pen</b><kbd>P</kbd><p>Draws freely</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 11 6 6M8 18l-4 2 2-4 10-11a2.1 2.1 0 0 1 3 3z"/><path d="M13 21h7"/></svg><b>Highlight</b><kbd>H</kbd><p>Marks text like a real marker</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M10 9.5 12.5 8v8"/></svg><b>Step</b><kbd>N</kbd><p>1, 2, 3 with every click</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.500 6-11 6-11z"/><path d="M12 17a3 3 0 0 0 3-3"/></svg><b>Blur</b><kbd>B</kbd><p>Makes an area unreadable</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2v14a2 2 0 0 0 2 2h14"/><path d="M18 22V8a2 2 0 0 0-2-2H2"/></svg><b>Crop</b><kbd>X</kbd><p>Drag the edges, then press Enter</p></li>
+      <li><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 3 14 8-6 2-3 6z"/></svg><b>Select</b><kbd>V</kbd><p>Moves and changes what you drew</p></li>
+    </ul>
+  </div>
+</section>
+
+<section class="band tint" id="keys">
+  <div class="wrap">
+    <h2>Shortcuts</h2>
+    <div class="keys">
+      <div><h3>From any app</h3><dl>
+        <div><dt>Capture an area or window</dt><dd><kbd>Print Screen</kbd></dd></div>
+        <div><dt>Capture the whole screen</dt><dd><kbd>Ctrl+Print Screen</kbd></dd></div>
+        <div><dt>Capture the same area again</dt><dd><kbd>Shift+Print Screen</kbd></dd></div>
+        <div><dt>Capture in 3, 5 or 10 seconds</dt><dd>From the tray icon</dd></div>
+      </dl></div>
+      <div><h3>In the editor</h3><dl>
+        <div><dt>Copy with everything on it</dt><dd><kbd>Ctrl+C</kbd></dd></div>
+        <div><dt>Save as PNG or JPEG</dt><dd><kbd>Ctrl+S</kbd></dd></div>
+        <div><dt>Select everything you drew</dt><dd><kbd>Ctrl+A</kbd></dd></div>
+        <div><dt>New blank canvas</dt><dd><kbd>Ctrl+N</kbd></dd></div>
+      </dl></div>
+    </div>
+    <p>You can change the shortcuts for capturing, or turn them off, in Settings.</p>
+  </div>
+</section>
+
+<section class="band violet" id="private">
+  <div class="wrap">
+    <h2>Your captures stay on your computer</h2>
+    <ul class="facts">
+      <li><b>No network access</b>Snapter doesn't upload anything, and it doesn't collect usage data.</li>
+      <li><b>No account</b>Install it and start. It needs no admin rights and nothing to sign in to.</li>
+      <li><b>Plain files in one folder</b>Each capture is a normal picture in your user folder. Copy the folder to back them all up.</li>
+    </ul>
+  </div>
+</section>
+
+<section class="band" id="questions">
+  <div class="wrap ask">
+    <h2>Questions</h2>
+    <div>
+      <details open><summary>Why does Windows warn me about the installer?</summary><p>The installer isn't digitally signed yet, so Windows may say that it doesn't know the publisher. To continue, choose "More info", then "Run anyway".</p></details>
+      <details><summary>I have Snaparrow. Is this the same app?</summary><p>Yes, it has a new name. Quit Snaparrow from its tray icon, then install and start Snapter: your captures and settings move over by themselves. After that, you can uninstall Snaparrow.</p></details>
+      <details><summary>Print Screen opens the Snipping Tool instead. What now?</summary><p>Windows uses the key for its own tool on many computers. Snapter's Settings tells you when that's the case and links to the Windows setting that turns it off. You can also pick another key.</p></details>
+      <details><summary>Is a blurred or cropped part really gone?</summary><p>In the picture you copy or save, yes. Snapter keeps the original in your library, so that you can change your mind. Share the copied or saved picture, not the library folder. To remove a secret for good, delete the capture and empty the Recycle Bin.</p></details>
+      <details><summary>Can AI agents see my captures?</summary><p>Only if you turn it on in Settings. An agent such as Claude Code can then get your newest capture with everything you drew on it, or ask you to pick an area. What you blurred or cropped stays hidden. Snapter sends nothing itself, but an agent may send what it gets to its AI provider.</p></details>
+      <details><summary>What can't it do?</summary><p>It has no scrolling capture, video recording, text recognition or uploads. It runs on Windows only.</p></details>
+      <details><summary>Does it work with more than one screen?</summary><p>Yes, also when the screens use different scaling. There's a light and a dark theme too, and Snapter can start with Windows and wait in the tray.</p></details>
+    </div>
+  </div>
+</section>
+
+<section class="get band" id="download">
+  <div class="wrap">
+    <div><h2>Download Snapter</h2><p>Free, under the MIT license. For Windows 10 and 11 (64-bit). To update, install the new version over the old one. Your captures stay where they are.</p></div>
+    <a class="btn" href="snapter_x64-setup.exe" download>Download latest</a>
+  </div>
+</section>
+</main>
+
+<footer><div class="wrap"><span>Copyright © 2026 Thanh LePhan</span><span>The names and numbers in the pictures are made up.</span></div></footer>
+
+<script>
+{
+  const video = document.getElementById("video"), jump = document.getElementById("jump");
+  const calm = matchMedia("(prefers-reduced-motion: reduce)");
+
+  // A large play button over the first picture. Without scripts, the video's own controls are there.
+  const play = document.createElement("button");
+  play.type = "button";
+  play.className = "play";
+  play.innerHTML = '<span><svg width="22" height="24" viewBox="0 0 22 24" aria-hidden="true"><path d="M3 2.500v19L20 12z" fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round"/></svg>Play the demo</span>';
+  video.controls = false;
+  video.after(play);
+  const start = (at) => {
+    play.remove();
+    video.controls = true;
+    if (at !== undefined) video.currentTime = at;
+    video.play().catch(() => {});
+  };
+  play.addEventListener("click", () => { start(); video.focus({ preventScroll: true }); });
+  document.getElementById("watch").addEventListener("click", () => start());
+
+  // Seconds into demo.mp4
+  const parts = [["Arrows", 8.6], ["Callouts", 14.1], ["Blur", 21.7], ["Step numbers", 25.6], ["Crop", 34.6], ["Blank canvas", 40.8], ["Delays", 54.6], ["Dark theme", 62.8]];
+  const buttons = parts.map(([name, at]) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = name;
+    b.addEventListener("click", () => {
+      start(at);
+      video.scrollIntoView({ block: "nearest", behavior: calm.matches ? "auto" : "smooth" });
+    });
+    return b;
+  });
+  jump.append(...buttons);
+  jump.hidden = false;
+  video.addEventListener("timeupdate", () => {
+    const now = parts.findLastIndex(([, at]) => video.currentTime >= at - 0.05);
+    buttons.forEach((b, i) => (i === now ? b.setAttribute("aria-current", "true") : b.removeAttribute("aria-current")));
+  });
+
+  const compare = document.getElementById("compare");
+  compare.addEventListener("input", () => compare.parentElement.style.setProperty("--at", `${compare.value}%`));
+}
+</script>
+</body>
+</html>
