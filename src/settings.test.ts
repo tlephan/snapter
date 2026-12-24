@@ -1,0 +1,174 @@
+// @vitest-environment happy-dom
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { api } from "./api";
+import { SettingsDialog } from "./settings";
+import { openPage, settle } from "./test-page";
+import type { Settings, ShortcutProblems } from "./types";
+import { byId } from "./ui";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
+
+const settings: Settings = {
+  theme: "light",
+  captureShortcut: "PrintScreen",
+  screenShortcut: "Ctrl+PrintScreen",
+  repeatShortcut: "",
+  openEditor: true,
+  autoCopy: true,
+  includePointer: false,
+  showCaptures: true,
+  closeToTray: true,
+  launchAtStartup: false,
+  agentAccess: false,
+};
+const fine: ShortcutProblems = { unavailableShortcuts: [], printScreenTaken: false };
+
+let applied: ReturnType<typeof vi.fn<(settings: Settings, problems: ShortcutProblems) => void>>;
+let save: MockInstance<typeof api.saveSettings>;
+let paused: MockInstance<typeof api.pauseShortcuts>;
+const dialog = () => byId<HTMLDialogElement>("settings");
+const field = (name: string) => dialog().querySelector<HTMLElement>(`.shortcut-field[data-setting="${name}"]`)!;
+const keyButton = (name: string) => field(name).querySelector<HTMLButtonElement>(".shortcut-key")!;
+const toggle = (name: string) => dialog().querySelector<HTMLInputElement>(`input[data-setting="${name}"]`)!;
+const note = () => (byId("shortcut-note").hidden ? null : byId("shortcut-note").textContent);
+const make = (change: Partial<Settings> = {}, problems: Partial<ShortcutProblems> = {}) =>
+  new SettingsDialog({ ...settings, ...change }, { ...fine, ...problems }, applied);
+const press = async (init: KeyboardEventInit, type = "keydown") => {
+  const e = new KeyboardEvent(type, { cancelable: true, ...init });
+  window.dispatchEvent(e);
+  await settle();
+  return e.defaultPrevented;
+};
+
+beforeEach(() => {
+  openPage();
+  applied = vi.fn();
+  save = vi.spyOn(api, "saveSettings").mockImplementation(async (wanted) => ({ ...fine, settings: wanted }));
+  paused = vi.spyOn(api, "pauseShortcuts").mockResolvedValue();
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+describe("the dialog", () => {
+  it("shows the settings as they are", () => {
+    make({ openEditor: false });
+    expect(toggle("openEditor").checked).toBe(false);
+    expect(toggle("autoCopy").disabled, "it is always on without the editor").toBe(true);
+    expect(byId("theme").querySelector<HTMLElement>('[aria-pressed="true"]')!.dataset.value).toBe("light");
+    expect(keyButton("captureShortcut").textContent).toBe("Print Screen");
+    const off = (name: string) => field(name).querySelector<HTMLElement>(".shortcut-off")!.hidden;
+    expect([off("captureShortcut"), off("repeatShortcut")]).toEqual([false, true]);
+    expect([note(), byId("snipping-note").hidden]).toEqual([null, true]);
+  });
+
+  it("says which shortcuts don't work", () => {
+    make({}, { unavailableShortcuts: ["Ctrl+PrintScreen"], printScreenTaken: true });
+    expect(note()).toBe("Another app uses Ctrl+Print Screen, so it doesn't work here. Choose other keys.");
+    expect(byId("snipping-note").hidden).toBe(false);
+    expect(field("screenShortcut").classList.contains("unavailable")).toBe(true);
+    expect(field("captureShortcut").classList.contains("unavailable")).toBe(false);
+    const open = vi.spyOn(api, "openKeyboardSettings").mockResolvedValue();
+    byId("btn-keyboard-settings").click();
+    expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("opens once, and closes with its button or a click beside it", () => {
+    const it = make();
+    it.open();
+    const show = vi.spyOn(dialog(), "showModal");
+    it.open();
+    expect([it.isOpen, show.mock.calls.length]).toEqual([true, 0]);
+    byId("theme").dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(it.isOpen).toBe(true);
+    dialog().dispatchEvent(new Event("pointerdown"));
+    expect(it.isOpen).toBe(false);
+    it.open();
+    byId("btn-settings-close").click();
+    expect(it.isOpen).toBe(false);
+  });
+
+  it("saves a change right away", async () => {
+    make();
+    toggle("includePointer").checked = true;
+    toggle("includePointer").dispatchEvent(new Event("change", { bubbles: true }));
+    byId("theme").querySelector<HTMLElement>('[data-value="dark"]')!.click();
+    field("captureShortcut").querySelector<HTMLElement>(".shortcut-off")!.click();
+    // Not a setting.
+    byId("keys").dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(save.mock.calls[0]![0]).toMatchObject({ includePointer: true });
+    expect(save.mock.calls[1]![0]).toMatchObject({ theme: "dark" });
+    expect(save.mock.calls[2]![0]).toMatchObject({ captureShortcut: "" });
+    expect(applied).toHaveBeenCalledTimes(3);
+  });
+
+  it("goes back to what is saved when that fails", async () => {
+    make();
+    save.mockRejectedValue("disk full");
+    toggle("includePointer").checked = true;
+    toggle("includePointer").dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(toggle("includePointer").checked).toBe(false);
+    expect(byId("toasts").textContent).toBe("Couldn't save the settings: disk full");
+    expect(applied).not.toHaveBeenCalled();
+  });
+});
+
+describe("recording a shortcut", () => {
+  it("takes the next keys that can be one", async () => {
+    make();
+    keyButton("repeatShortcut").click();
+    expect(keyButton("repeatShortcut").textContent).toBe("Press the new keys…");
+    expect(paused).toHaveBeenLastCalledWith(true);
+    expect(await press({ code: "ControlLeft", key: "Control", ctrlKey: true }), "not typed into the page").toBe(true);
+    expect(save).not.toHaveBeenCalled();
+    expect(await press({ code: "KeyR", key: "r", ctrlKey: true }, "keyup"), "of a key pressed before").toBe(false);
+    await press({ code: "KeyR", key: "r", ctrlKey: true, altKey: true });
+    expect(save.mock.calls[0]![0]).toMatchObject({ repeatShortcut: "Ctrl+Alt+KeyR" });
+    expect(keyButton("repeatShortcut").textContent).toBe("Ctrl+Alt+R");
+    expect(keyButton("repeatShortcut").classList.contains("recording")).toBe(false);
+    expect(paused).toHaveBeenLastCalledWith(false);
+    await press({ code: "KeyX", key: "x", ctrlKey: true });
+    expect(save, "no longer recording").toHaveBeenCalledTimes(1);
+  });
+
+  it("takes Print Screen when it is let go", async () => {
+    make();
+    keyButton("captureShortcut").click();
+    await press({ code: "PrintScreen", key: "PrintScreen", shiftKey: true }, "keyup");
+    expect(save.mock.calls[0]![0]).toMatchObject({ captureShortcut: "Shift+PrintScreen" });
+  });
+
+  it("ends with Esc, another field, or when the window or dialog is left", async () => {
+    const it = make();
+    const button = keyButton("captureShortcut");
+    const ends: Record<string, () => unknown> = {
+      Esc: () => press({ key: "Escape", code: "Escape" }),
+      window: () => window.dispatchEvent(new Event("blur")),
+      button: () => button.dispatchEvent(new Event("blur")),
+      dialog: () => dialog().close(),
+      field: () => keyButton("screenShortcut").click(),
+    };
+    for (const [name, end] of Object.entries(ends)) {
+      it.open();
+      button.click();
+      expect(button.classList.contains("recording"), name).toBe(true);
+      await end();
+      await settle();
+      expect(button.classList.contains("recording"), name).toBe(false);
+      expect(button.textContent, name).toBe("Print Screen");
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
+
+  it("says when another app has it", async () => {
+    make();
+    save.mockResolvedValue({ ...fine, settings });
+    keyButton("captureShortcut").click();
+    await press({ code: "KeyG", key: "g", altKey: true });
+    expect(note()).toBe("Another app uses Alt+G. Choose other keys.");
+  });
+});

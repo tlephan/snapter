@@ -30,12 +30,12 @@ Before you report a change as finished:
 
 1. `npm run typecheck`, `npm run build` and `npm test` pass.
 2. `npm run test:rust` passes with **zero compiler warnings**, and so do `cargo clippy --all-targets -- -D warnings` and `cargo fmt -- --check`.
-3. New Rust logic has unit tests next to it. New UI logic goes in pure functions with a `src/<module>.test.ts` (Vitest runs in Node without a page).
+3. New Rust logic has unit tests next to it. New UI logic goes in pure functions with a `src/<module>.test.ts` (Vitest runs in Node without a page). What needs the page is tested through `src/test-page.ts`.
 4. Changes to the overlay, the clipboard, the shortcuts or `snapter-cli` were tried in the running app: unit tests don't cover Windows' side.
 5. If you changed the installer, bundling or the version, `npm run app:build` works.
 6. README.md and ARCHITECTURE.md still describe reality, and user-visible changes have a line under `## Unreleased` in CHANGELOG.md.
 
-The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows.
+The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows, all with `--profile ci` (`src-tauri/Cargo.toml`), which compiles faster than `dev`.
 
 ## Safety rules for local testing
 

@@ -451,4 +451,88 @@ mod tests {
             ));
         }
     }
+
+    #[test]
+    fn captures_of_the_same_moment_get_a_number_each() {
+        let lib = Scratch::new("moment");
+        let at = Local.with_ymd_and_hms(2026, 12, 24, 15, 30, 1).unwrap();
+        let ids: Vec<String> = (0..100)
+            .map(|_| lib.0.create(at, 2, 1, "", false).unwrap().id)
+            .collect();
+        assert_eq!(ids[0], "20261224-153001-000");
+        assert_eq!(ids[99], "20261224-153001-000-100");
+        assert!(ids.iter().all(|id| is_id(id)));
+        assert!(lib.0.create(at, 2, 1, "", false).is_err(), "it gives up");
+        // Nor without its folder, and then it doesn't try a hundred names.
+        let gone = Library::new(lib.0.dir.join("gone"));
+        assert!(gone.create(at, 2, 1, "", false).is_err());
+        assert!(gone.list(None, 1).is_err());
+    }
+
+    #[test]
+    fn long_titles_are_cut() {
+        let lib = Scratch::new("title");
+        let title = "\u{e9}".repeat(MAX_TITLE + 5);
+        let info = lib.0.create(Local::now(), 2, 1, &title, false).unwrap();
+        assert_eq!(info.title.chars().count(), MAX_TITLE);
+    }
+
+    #[test]
+    fn damaged_captures_are_passed_over() {
+        let lib = Scratch::new("damaged");
+        let good = lib.add(1);
+        for (second, json) in [(2, Some("{ broken")), (3, None)] {
+            let folder = lib.0.dir.join(lib.add(second).id);
+            match json {
+                Some(json) => fs::write(folder.join(INFO), json).unwrap(),
+                None => fs::remove_file(folder.join(INFO)).unwrap(),
+            }
+        }
+        assert_eq!(lib.0.list(None, 10).unwrap(), [good]);
+        assert!(matches!(
+            lib.0.info("20261224-153002-000"),
+            Err(AppError::Json(_))
+        ));
+        assert!(matches!(
+            lib.0.info("20261224-153003-000"),
+            Err(AppError::NotFound)
+        ));
+    }
+
+    #[test]
+    fn files_that_cannot_be_read_are_not_taken_for_missing_ones() {
+        let lib = Scratch::new("unreadable");
+        let id = lib.0.create(Local::now(), 2, 1, "", false).unwrap().id;
+        // Folders with the names of the files.
+        for name in [IMAGE, EDITS] {
+            fs::create_dir(lib.0.dir.join(&id).join(name)).unwrap();
+        }
+        assert!(matches!(lib.0.read_image(&id), Err(AppError::Io(_))));
+        assert!(matches!(lib.0.read_edits(&id), Err(AppError::Io(_))));
+        assert!(!lib.0.is_edited(&id));
+    }
+
+    #[test]
+    fn there_are_limits_to_what_is_kept() {
+        let lib = Scratch::new("limits");
+        let id = lib.add(1).id;
+        let endless = " ".repeat(MAX_EDITS + 1);
+        assert!(matches!(
+            lib.0.write_edits(&id, &endless),
+            Err(AppError::Unavailable(_))
+        ));
+        assert_eq!(lib.0.read_edits(&id).unwrap(), None);
+
+        let folder = lib.0.dir.join(&id);
+        for number in 1..MAX_PICTURES {
+            fs::write(folder.join(format!("picture-{number}.png")), b"").unwrap();
+        }
+        let last = lib.0.add_picture(&id, b"png").unwrap();
+        assert_eq!(last, format!("picture-{MAX_PICTURES}.png"));
+        assert_eq!(lib.0.read_picture(&id, &last).unwrap(), b"png");
+        assert!(matches!(
+            lib.0.add_picture(&id, b"png"),
+            Err(AppError::Unavailable(_))
+        ));
+    }
 }

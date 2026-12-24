@@ -81,3 +81,13 @@ opt-level = 1
 
 [profile.dev.package."*"]
 opt-level = 2
+
+# For the checks on GitHub, which build from scratch more often than they run the result: the same as
+# dev, but dependencies are not optimized, and nothing is kept for a debugger.
+[profile.ci]
+inherits = "dev"
+debug = false
+incremental = false
+
+[profile.ci.package."*"]
+opt-level = 0

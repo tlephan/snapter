@@ -36,3 +36,11 @@ it("does not merge into a state reached by undo", () => {
   h.undo();
   expect(h.current).toBe(1);
 });
+
+it("forgets the oldest steps, not the newest", () => {
+  const h = new History(0);
+  for (let i = 1; i <= 250; i++) h.push(i);
+  let steps = 0;
+  while (h.undo()) steps++;
+  expect([steps, h.current]).toEqual([200, 50]);
+});

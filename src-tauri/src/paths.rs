@@ -385,4 +385,27 @@ mod tests {
         drop(file);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn the_data_folder_gets_its_sub_folders() {
+        let home = temp_home("at");
+        let root = home.join("new").join("data");
+        let paths = AppPaths::at(root.clone()).unwrap();
+        assert!(paths.library.is_dir() && paths.logs.is_dir());
+        assert_eq!(paths.config, root.join("config.json"));
+        assert!(!paths.config.exists());
+        // Where there is a file already, there can't be a folder.
+        fs::write(home.join("file"), b"").unwrap();
+        assert!(AppPaths::at(home.join("file")).is_err());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn write_atomic_makes_no_folder() {
+        let home = temp_home("no-folder");
+        let err = write_atomic(&home.join("gone").join("image.png"), b"one").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
+        fs::remove_dir_all(&home).unwrap();
+    }
 }

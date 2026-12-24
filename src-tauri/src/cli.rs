@@ -152,4 +152,17 @@ mod tests {
             "unexpected argument 'photo.png'"
         );
     }
+
+    #[test]
+    fn arguments_that_are_not_text_are_refused_too() {
+        use std::os::windows::ffi::OsStringExt;
+        // Half of a surrogate pair.
+        let err = parse([OsString::from_wide(&[0xd800])]).unwrap_err();
+        assert_eq!(err.to_string(), "unexpected argument '\u{fffd}'");
+    }
+
+    #[test]
+    fn the_help_also_works_without_a_data_folder() {
+        assert!(help(None).ends_with("Data folder: unknown\n"));
+    }
 }

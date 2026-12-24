@@ -186,7 +186,7 @@ mod tests {
     use super::*;
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{
-        RegCreateKeyExW, RegDeleteKeyW, KEY_ALL_ACCESS, REG_OPTION_VOLATILE,
+        RegCreateKeyExW, RegDeleteKeyW, KEY_ALL_ACCESS, REG_BINARY, REG_OPTION_VOLATILE,
     };
 
     const FOLDER: &str = r"C:\Users\me\AppData\Local\Snapter";
@@ -212,29 +212,63 @@ mod tests {
         assert_eq!(without(FOLDER, FOLDER).unwrap(), "");
     }
 
-    /// With a key of its own, which Windows forgets at the latest when it restarts.
+    /// A key for one test, which Windows forgets at the latest when it restarts.
+    struct TestKey {
+        name: HSTRING,
+        key: Key,
+    }
+
+    impl TestKey {
+        fn new(name: &str) -> Self {
+            let id = std::process::id();
+            let name = HSTRING::from(format!("Software\\snapter-test-{name}-{id}"));
+            let mut key = HKEY::default();
+            // SAFETY: the name outlives the call, and `Key` closes the key.
+            unsafe {
+                RegCreateKeyExW(
+                    HKEY_CURRENT_USER,
+                    &name,
+                    None,
+                    None,
+                    REG_OPTION_VOLATILE,
+                    KEY_ALL_ACCESS,
+                    None,
+                    &mut key,
+                    None,
+                )
+                .ok()
+                .unwrap();
+            }
+            Self {
+                name,
+                key: Key(key),
+            }
+        }
+
+        fn name(&self) -> PCWSTR {
+            PCWSTR(self.name.as_ptr())
+        }
+    }
+
+    impl std::ops::Deref for TestKey {
+        type Target = Key;
+
+        fn deref(&self) -> &Key {
+            &self.key
+        }
+    }
+
+    impl Drop for TestKey {
+        fn drop(&mut self) {
+            // SAFETY: the name outlives the call. The key goes away once `key` is closed.
+            let _ = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, self.name()) };
+        }
+    }
+
     #[test]
     fn the_registry_keeps_the_type_and_the_other_entries() {
-        let name = HSTRING::from(format!("Software\\snapter-test-{}", std::process::id()));
-        let name = PCWSTR(name.as_ptr());
-        let mut key = HKEY::default();
-        // SAFETY: the name outlives the call, and `Key` closes the key.
-        unsafe {
-            RegCreateKeyExW(
-                HKEY_CURRENT_USER,
-                name,
-                None,
-                None,
-                REG_OPTION_VOLATILE,
-                KEY_ALL_ACCESS,
-                None,
-                &mut key,
-                None,
-            )
-            .ok()
-            .unwrap();
-        }
-        let key = Key(key);
+        let key = TestKey::new("kinds");
+        let name = key.name();
         let folder = Path::new(FOLDER);
 
         assert!(
@@ -253,8 +287,38 @@ mod tests {
             assert!(set_in(name, folder, false).unwrap());
             assert_eq!(key.path().unwrap(), (before.to_owned(), kind));
         }
-        drop(key);
-        // SAFETY: the name outlives the call.
-        unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, name).ok().unwrap() };
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_kept_is_left_alone() {
+        let key = TestKey::new("odd");
+        let folder = Path::new(FOLDER);
+        for odd in [r"C:\a;b", ""] {
+            let odd = if odd.is_empty() {
+                // A name that isn't text: half of a surrogate pair.
+                use std::os::windows::ffi::OsStringExt;
+                std::ffi::OsString::from_wide(&[0xd800])
+            } else {
+                odd.into()
+            };
+            assert!(set_in(key.name(), Path::new(&odd), true).is_err());
+        }
+        assert_eq!(key.path().unwrap().0, "", "nothing was written");
+
+        // Not text at all, and text that can't be written back the same.
+        for (kind, bytes) in [(REG_BINARY, [1, 2]), (REG_SZ, 0xd800_u16.to_le_bytes())] {
+            // SAFETY: the key is open, and the bytes outlive the call.
+            unsafe { RegSetValueExW(key.key.0, PATH, None, kind, Some(&bytes)) }
+                .ok()
+                .unwrap();
+            assert!(set_in(key.name(), folder, true).is_err());
+            assert!(set_in(key.name(), folder, false).is_err());
+        }
+        assert!(set_in(w!("Software\\snapter-no-such-key"), folder, true).is_err());
+    }
+
+    #[test]
+    fn a_development_build_is_not_installed() {
+        assert_eq!(installed_folder(), None);
     }
 }

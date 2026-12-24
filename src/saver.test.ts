@@ -69,3 +69,36 @@ it("never lets an older value overtake a newer one", async () => {
   expect(await second).toBe(true);
   expect(saved).toEqual([1, 2]);
 });
+
+it("keeps what was changed while an older value failed to save", async () => {
+  const tried: number[] = [];
+  let failFirst = () => {};
+  const { saver } = setup((_, value) => {
+    tried.push(value);
+    return value === 1 ? new Promise((_, reject) => (failFirst = () => reject("disk full"))) : Promise.resolve();
+  });
+  saver.change("a", 1);
+  const first = saver.flush();
+  saver.change("a", 2);
+  failFirst();
+  expect(await first).toBe(false);
+  expect(saver.peek("a")).toBe(2);
+  expect(await saver.flush()).toBe(true);
+  expect(tried).toEqual([1, 2]);
+  expect(saver.peek("a")).toBeUndefined();
+});
+
+it("waits 0.4 s before saving, and 3 s before trying again", async () => {
+  const save = vi.fn(async () => Promise.reject("disk full"));
+  const saver = new Saver<number>({ save, onError: () => undefined, isHopeless: () => false });
+  saver.change("a", 1);
+  await vi.advanceTimersByTimeAsync(399);
+  expect(save).toHaveBeenCalledTimes(0);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(save).toHaveBeenCalledTimes(1);
+  expect(saver.hasUnsaved).toBe(true);
+  await vi.advanceTimersByTimeAsync(2999);
+  expect(save).toHaveBeenCalledTimes(1);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(save).toHaveBeenCalledTimes(2);
+});

@@ -71,7 +71,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
-`*.test.ts` files test the pure modules next to them.
+`*.test.ts` files test the module next to them. The ones that need a page start with `// @vitest-environment happy-dom` and load the real `index.html` through `test-page.ts`.
 
 ## Key flows
 
@@ -150,11 +150,11 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, shortcuts, CLI, and for AI agents the arguments, the messages, the pipe and the PATH.
-- **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts, dates. They run in Node without a page.
-- **By hand**: the overlay on several monitors, the clipboard in other programs, the tray, and `snapter-cli` with the app running and not running.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The overlay's messages are tested on a window that is never shown.
+- **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn.
+- **By hand**, because no test covers it: taking a capture from the screen, the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin, and `snapter-cli` with the app running and not running.
 
-GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
+GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. Those are three jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
 ## Extending
 

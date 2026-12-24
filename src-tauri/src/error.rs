@@ -53,3 +53,49 @@ impl Serialize for AppError {
         serializer.serialize_str(&self.to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_error_reaches_the_page_as_a_sentence() {
+        let not_a_png = png::Decoder::new(std::io::Cursor::new(b"text")).read_info();
+        let no_width = png::Encoder::new(Vec::new(), 0, 1).write_header();
+        let no_pixels = jpeg_encoder::Encoder::new(Vec::new(), 90).encode(
+            &[],
+            1,
+            1,
+            jpeg_encoder::ColorType::Rgb,
+        );
+        let errors: [(AppError, &str); 7] = [
+            (std::io::Error::other("full").into(), "File error: full"),
+            (
+                serde_json::from_str::<u32>("x").unwrap_err().into(),
+                "Invalid data: ",
+            ),
+            (
+                not_a_png.err().unwrap().into(),
+                "The image could not be read: ",
+            ),
+            (
+                no_width.err().unwrap().into(),
+                "The image could not be saved: ",
+            ),
+            (
+                no_pixels.unwrap_err().into(),
+                "The image could not be saved: ",
+            ),
+            (
+                AppError::NotFound,
+                "This capture is no longer in the library",
+            ),
+            (AppError::Unavailable("As it is.".into()), "As it is."),
+        ];
+        for (err, start) in errors {
+            let shown = serde_json::to_value(&err).unwrap();
+            let shown = shown.as_str().expect("text, not an object");
+            assert!(shown.starts_with(start), "{shown}");
+        }
+    }
+}

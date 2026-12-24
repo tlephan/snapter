@@ -34,6 +34,8 @@ mod paths;
 mod pixels;
 mod save_dialog;
 mod shortcuts;
+#[cfg(test)]
+mod testing;
 mod tray;
 mod window_state;
 
@@ -83,6 +85,31 @@ pub struct AppState {
 }
 
 impl AppState {
+    fn new(
+        paths: AppPaths,
+        config: ConfigStore,
+        start_hidden: bool,
+        unavailable_shortcuts: Vec<String>,
+    ) -> Self {
+        let maximized = config.snapshot().window.is_some_and(|w| w.maximized);
+        Self {
+            library: Library::new(paths.library.clone()),
+            config,
+            start_hidden,
+            unavailable_shortcuts: Mutex::new(unavailable_shortcuts),
+            settings_lock: Mutex::new(()),
+            store_lock: Mutex::new(()),
+            writes: Writes::default(),
+            last_saved: Mutex::new(None),
+            reveal: Reveal::default(),
+            drawings: Default::default(),
+            newest: Newest::default(),
+            revealed: AtomicBool::new(false),
+            pending_maximize: AtomicBool::new(maximized),
+            paths,
+        }
+    }
+
     /// The pixels of a capture. To `peek` at one is not to open it in the editor.
     pub fn image(&self, id: &str, peek: bool) -> AppResult<Arc<Pixels>> {
         match self.newest.get(id, peek) {
@@ -272,7 +299,8 @@ fn run_app(command: cli::Command) {
         .register_asynchronous_uri_scheme_protocol(PREVIEW_SCHEME, |context, request, responder| {
             let app = context.app_handle().clone();
             tauri::async_runtime::spawn_blocking(move || {
-                responder.respond(preview(&app, request.uri().path()));
+                let state = app.state::<AppState>();
+                responder.respond(preview(&state.library, request.uri().path()));
             });
         })
         .setup(move |app| setup(app, paths, legacy, command))
@@ -369,22 +397,12 @@ fn setup(
 
     let snapshot = config.snapshot();
     let unavailable_shortcuts = shortcuts::apply(app.handle(), &snapshot.settings);
-    app.manage(AppState {
-        library: Library::new(paths.library.clone()),
+    app.manage(AppState::new(
+        paths.clone(),
         config,
         start_hidden,
-        unavailable_shortcuts: Mutex::new(unavailable_shortcuts),
-        settings_lock: Mutex::new(()),
-        store_lock: Mutex::new(()),
-        writes: Writes::default(),
-        last_saved: Mutex::new(None),
-        reveal: Reveal::default(),
-        drawings: Default::default(),
-        newest: Newest::default(),
-        revealed: AtomicBool::new(false),
-        pending_maximize: AtomicBool::new(snapshot.window.is_some_and(|w| w.maximized)),
-        paths: paths.clone(),
-    });
+        unavailable_shortcuts,
+    ));
 
     let window = app
         .get_webview_window(MAIN_WINDOW)
@@ -463,11 +481,8 @@ fn on_exit(app: &AppHandle) {
 
 /// Answers `http://capture.localhost/<id>` with the capture's preview. The page puts something
 /// that changes after the `?` when there is a new one.
-fn preview(app: &AppHandle, path: &str) -> http::Response<Vec<u8>> {
-    let png = app
-        .state::<AppState>()
-        .library
-        .read_thumb(path.trim_start_matches('/'));
+fn preview(library: &Library, path: &str) -> http::Response<Vec<u8>> {
+    let png = library.read_thumb(path.trim_start_matches('/'));
     let (status, body) = match png {
         Ok(png) => (StatusCode::OK, png),
         Err(_) => (StatusCode::NOT_FOUND, Vec::new()),
@@ -634,5 +649,68 @@ mod tests {
         assert!(!writes.wait(Duration::from_millis(20)));
         drop(writing);
         assert!(writes.wait(Duration::ZERO));
+    }
+
+    #[test]
+    fn tauri_s_own_scheme_is_the_apps_page_only_on_its_host() {
+        assert!(is_app_url(&Url::parse("tauri://localhost/").unwrap()));
+        assert!(!is_app_url(&Url::parse("tauri://elsewhere/").unwrap()));
+    }
+
+    #[test]
+    fn a_window_that_was_maximized_will_be_again() {
+        let app = testing::TestApp::new("maximized");
+        assert!(!app.pending_maximize.load(Ordering::SeqCst));
+        let config = ConfigStore::load(app.paths.config.clone());
+        config.update(|c| {
+            c.window = Some(window_state::WindowState {
+                x: 0,
+                y: 0,
+                width: 1000,
+                height: 700,
+                maximized: true,
+            });
+        });
+        let state = AppState::new(app.paths.clone(), config, false, Vec::new());
+        assert!(state.pending_maximize.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn pixels_come_from_memory_until_they_are_on_disk() {
+        let app = testing::TestApp::new("image");
+        let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let (info, kept) = capture::add(&app, pixels, "", false, true).unwrap();
+        assert!(Arc::ptr_eq(&app.image(&info.id, true).unwrap(), &kept));
+        capture::store_quietly(&app, &info.id, &kept).unwrap();
+        assert!(Arc::ptr_eq(&app.image(&info.id, false).unwrap(), &kept));
+        // The editor has it now, so the next one is read from the library.
+        let read = app.image(&info.id, false).unwrap();
+        assert!(!Arc::ptr_eq(&read, &kept));
+        assert_eq!(read, kept);
+        assert!(app.image("20261224-153001-000", false).is_err());
+    }
+
+    #[test]
+    fn previews_are_answered_like_files_on_a_server() {
+        let app = testing::TestApp::new("preview");
+        let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let (info, pixels) = capture::add(&app, pixels, "", false, false).unwrap();
+        let path = format!("/{}", info.id);
+        // The page may ask before there is one, and must be able to ask again.
+        let missing = preview(&app.library, &path);
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert!(missing.body().is_empty());
+        assert!(!missing.headers().contains_key(header::CACHE_CONTROL));
+
+        app.library.write_thumb(&info.id, &pixels).unwrap();
+        let found = preview(&app.library, &path);
+        assert_eq!(found.status(), StatusCode::OK);
+        assert_eq!(found.headers()[header::CONTENT_TYPE], "image/png");
+        assert!(found.headers().contains_key(header::CACHE_CONTROL));
+        assert_eq!(Pixels::from_png(found.body()).unwrap(), *pixels);
+        for path in ["/", "/..", "/../config.json"] {
+            let refused = preview(&app.library, path);
+            assert_eq!(refused.status(), StatusCode::NOT_FOUND, "{path}");
+        }
     }
 }

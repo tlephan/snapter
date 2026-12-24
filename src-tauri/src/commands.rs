@@ -10,6 +10,7 @@ use std::sync::PoisonError;
 use std::time::Duration;
 
 use serde::Serialize;
+use tauri::http::HeaderMap;
 use tauri::ipc::{InvokeBody, Request, Response};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 use tauri_plugin_autostart::ManagerExt;
@@ -47,9 +48,8 @@ where
     tauri::async_runtime::spawn_blocking(move || f(&app.state::<AppState>())).await?
 }
 
-fn header<'a>(request: &'a Request<'_>, name: &str) -> AppResult<&'a str> {
-    request
-        .headers()
+fn header<'a>(headers: &'a HeaderMap, name: &str) -> AppResult<&'a str> {
+    headers
         .get(name)
         .and_then(|value| value.to_str().ok())
         .ok_or_else(|| AppError::Decode(format!("the {name} header is missing")))
@@ -57,13 +57,17 @@ fn header<'a>(request: &'a Request<'_>, name: &str) -> AppResult<&'a str> {
 
 /// The image in a request: RGBA bytes, with the size in `x-width` and `x-height`.
 fn image_of(request: &Request<'_>) -> AppResult<Pixels> {
+    image_from(request.headers(), request.body())
+}
+
+fn image_from(headers: &HeaderMap, body: &InvokeBody) -> AppResult<Pixels> {
     let side = |name| -> AppResult<u32> {
-        header(request, name)?
+        header(headers, name)?
             .parse()
             .map_err(|_| AppError::Decode(format!("the {name} header is not a number")))
     };
     let (width, height) = (side("x-width")?, side("x-height")?);
-    match request.body() {
+    match body {
         InvokeBody::Raw(bytes) => Pixels::new(width, height, bytes.clone()),
         InvokeBody::Json(_) => Err(AppError::Decode("it was not sent as bytes".into())),
     }
@@ -167,7 +171,7 @@ pub async fn save_edits(app: AppHandle, id: String, json: String) -> AppResult<(
 /// The preview of a capture with its edits, drawn by the UI.
 #[tauri::command]
 pub async fn save_thumb(app: AppHandle, request: Request<'_>) -> AppResult<()> {
-    let id = header(&request, "x-id")?.to_owned();
+    let id = header(request.headers(), "x-id")?.to_owned();
     let image = image_of(&request)?;
     blocking(&app, move |state| {
         let _writing = state.writes.begin();
@@ -225,7 +229,7 @@ pub async fn new_canvas(app: AppHandle) -> AppResult<CaptureInfo> {
 /// Keeps a picture the user puts on a canvas. Returns the name to load it by.
 #[tauri::command]
 pub async fn add_picture(app: AppHandle, request: Request<'_>) -> AppResult<String> {
-    let id = header(&request, "x-id")?.to_owned();
+    let id = header(request.headers(), "x-id")?.to_owned();
     let image = image_of(&request)?;
     blocking(&app, move |state| {
         let _writing = state.writes.begin();
@@ -258,7 +262,7 @@ pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<()> {
 #[tauri::command]
 pub async fn save_image(app: AppHandle, request: Request<'_>) -> AppResult<Option<String>> {
     let image = image_of(&request)?;
-    let id = header(&request, "x-id")?.to_owned();
+    let id = header(request.headers(), "x-id")?.to_owned();
     let owner = app
         .get_webview_window(MAIN_WINDOW)
         .and_then(|window| window.hwnd().ok())
@@ -431,6 +435,18 @@ fn apply_settings(
 /// kept: the previous one stays, and the UI tells the user (what it asked for wasn't saved).
 fn apply_shortcuts(app: &AppHandle, state: &AppState, previous: &Settings, applied: &mut Settings) {
     let mut unavailable = shortcuts::apply(app, applied);
+    if keep_previous(previous, applied, &unavailable) {
+        unavailable = shortcuts::apply(app, applied);
+    }
+    *state
+        .unavailable_shortcuts
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = unavailable;
+}
+
+/// Puts the shortcut from before back for each new one that is `unavailable`. Returns whether
+/// there was one.
+fn keep_previous(previous: &Settings, applied: &mut Settings, unavailable: &[String]) -> bool {
     let mut kept_previous = false;
     for (shortcut, before) in [
         (&mut applied.capture_shortcut, &previous.capture_shortcut),
@@ -445,12 +461,8 @@ fn apply_shortcuts(app: &AppHandle, state: &AppState, previous: &Settings, appli
     if kept_previous {
         // Going back can put two on the same keys, if they were being swapped.
         *applied = applied.clone().sanitized();
-        unavailable = shortcuts::apply(app, applied);
     }
-    *state
-        .unavailable_shortcuts
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner) = unavailable;
+    kept_previous
 }
 
 /// While the UI records a new shortcut, the current ones are off: pressing one of them must
@@ -481,6 +493,10 @@ pub async fn pause_shortcuts(app: AppHandle, paused: bool) -> AppResult<()> {
 /// config, when the window closes.
 #[tauri::command]
 pub fn save_tools(state: State<'_, AppState>, tools: serde_json::Value) {
+    keep_tools(&state, tools);
+}
+
+fn keep_tools(state: &AppState, tools: serde_json::Value) {
     if tools.to_string().len() <= MAX_TOOLS {
         state.config.update(|c| c.tools = tools);
     }
@@ -504,7 +520,7 @@ pub fn show_window(app: AppHandle) {
 /// The finished picture an AI agent asked for (`agent:draw`). `x-id` is the number of the request.
 #[tauri::command]
 pub async fn drawn(app: AppHandle, request: Request<'_>) -> AppResult<()> {
-    let number = header(&request, "x-id")?
+    let number = header(request.headers(), "x-id")?
         .parse()
         .map_err(|_| AppError::Decode("the x-id header is not a number".into()))?;
     let image = image_of(&request);
@@ -545,6 +561,7 @@ pub fn log_frontend(level: String, message: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::TestApp;
 
     #[test]
     fn the_name_picks_the_format() {
@@ -557,5 +574,144 @@ mod tests {
         ] {
             assert_eq!(is_jpeg(Path::new(name)), jpeg, "{name}");
         }
+    }
+
+    fn image() -> Pixels {
+        Pixels::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap()
+    }
+
+    #[test]
+    fn an_image_arrives_as_bytes_with_its_size_in_headers() {
+        let headers = |pairs: &[(&'static str, &str)]| {
+            let mut headers = HeaderMap::new();
+            for (name, value) in pairs {
+                headers.insert(*name, value.parse().unwrap());
+            }
+            headers
+        };
+        let bytes = InvokeBody::Raw(image().data);
+        let size = headers(&[("x-width", "2"), ("x-height", "1")]);
+        assert_eq!(image_from(&size, &bytes).unwrap(), image());
+
+        let problem = |headers: &HeaderMap, body: &InvokeBody| {
+            image_from(headers, body).unwrap_err().to_string()
+        };
+        for (sent, expected) in [
+            (
+                headers(&[("x-width", "2")]),
+                "the x-height header is missing",
+            ),
+            (
+                headers(&[("x-width", "wide"), ("x-height", "1")]),
+                "the x-width header is not a number",
+            ),
+            (
+                headers(&[("x-width", "2"), ("x-height", "-1")]),
+                "the x-height header is not a number",
+            ),
+            (
+                headers(&[("x-width", "2"), ("x-height", "2")]),
+                "8 bytes are not an image of 2 \u{d7} 2",
+            ),
+        ] {
+            let shown = problem(&sent, &bytes);
+            assert!(shown.ends_with(expected), "{shown}");
+        }
+        let shown = problem(&size, &InvokeBody::default());
+        assert!(shown.ends_with("it was not sent as bytes"), "{shown}");
+        // Text that isn't ASCII doesn't count as a header.
+        let mut odd = HeaderMap::new();
+        odd.insert(
+            "x-id",
+            tauri::http::HeaderValue::from_bytes(&[0xe9]).unwrap(),
+        );
+        assert!(header(&odd, "x-id").is_err());
+    }
+
+    #[test]
+    fn a_saved_file_is_named_after_the_window_or_the_time() {
+        let app = TestApp::new("name");
+        let add = |title, canvas| {
+            let (info, _) = capture::add(&app, image(), title, canvas, false).unwrap();
+            suggested_name(&app, &info.id)
+        };
+        assert_eq!(add("Report: Q4", false), "Report Q4");
+        let is_time = |name: &str, kind: &str| {
+            name.strip_prefix(kind).is_some_and(|time| {
+                chrono::NaiveDateTime::parse_from_str(time, " %Y-%m-%d %H%M%S").is_ok()
+            })
+        };
+        // Nothing is left of a title of only dots.
+        for (name, kind) in [
+            (add("", false), "Capture"),
+            (add("...", false), "Capture"),
+            (add("", true), "Canvas"),
+            // It was deleted meanwhile.
+            (suggested_name(&app, "20261224-153001-000"), "Capture"),
+        ] {
+            assert!(is_time(&name, kind), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_is_taken_leaves_the_one_before() {
+        let settings = |capture: &str, screen: &str| Settings {
+            capture_shortcut: capture.into(),
+            screen_shortcut: screen.into(),
+            repeat_shortcut: String::new(),
+            ..Default::default()
+        };
+        let shown = |s: &Settings| (s.capture_shortcut.clone(), s.screen_shortcut.clone());
+        let before = settings("Ctrl+Alt+KeyA", "Ctrl+Alt+KeyB");
+
+        let mut applied = settings("Ctrl+Alt+KeyC", "Ctrl+Alt+KeyD");
+        assert!(!keep_previous(&before, &mut applied, &[]));
+        assert_eq!(applied, settings("Ctrl+Alt+KeyC", "Ctrl+Alt+KeyD"));
+
+        assert!(keep_previous(
+            &before,
+            &mut applied,
+            &["Ctrl+Alt+KeyC".into()]
+        ));
+        assert_eq!(applied, settings("Ctrl+Alt+KeyA", "Ctrl+Alt+KeyD"));
+
+        // One that didn't change stays, although it is taken.
+        let mut applied = settings("Ctrl+Alt+KeyA", "Ctrl+Alt+KeyD");
+        assert!(!keep_previous(
+            &before,
+            &mut applied,
+            &["Ctrl+Alt+KeyA".into()]
+        ));
+
+        // The second one took the keys of the first, which can't have its new ones.
+        let mut applied = settings("Ctrl+Alt+KeyC", "Ctrl+Alt+KeyA");
+        assert!(keep_previous(
+            &before,
+            &mut applied,
+            &["Ctrl+Alt+KeyC".into()]
+        ));
+        assert_eq!(shown(&applied), ("Ctrl+Alt+KeyA".into(), String::new()));
+    }
+
+    #[test]
+    fn tool_styles_are_kept_up_to_a_size() {
+        let app = TestApp::new("tools");
+        let tools = serde_json::json!({ "arrow": { "color": "red" } });
+        keep_tools(&app, tools.clone());
+        keep_tools(&app, "x".repeat(MAX_TOOLS).into());
+        assert_eq!(app.config.snapshot().tools, tools);
+    }
+
+    #[test]
+    fn the_page_learns_which_shortcuts_do_not_work() {
+        let app = TestApp::new("problems");
+        assert!(shortcut_problems(&app).unavailable_shortcuts.is_empty());
+        app.unavailable_shortcuts
+            .lock()
+            .unwrap()
+            .push("PrintScreen".into());
+        let problems = serde_json::to_value(shortcut_problems(&app)).unwrap();
+        assert_eq!(problems["unavailableShortcuts"][0], "PrintScreen");
+        assert!(problems["printScreenTaken"].is_boolean());
     }
 }

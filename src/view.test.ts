@@ -63,3 +63,20 @@ it("stays fitted when the window changes, until zoomed", () => {
   expect(v.scale).toBe(0.5);
   expect(v.overflows).toBe(false);
 });
+
+it("stays where it is when the same part is shown again", () => {
+  const v = view(4000, 3000);
+  v.zoomTo(1);
+  v.pan(-500, -400);
+  const before = v.frame;
+  v.show({ x: 0, y: 0, w: 4000, h: 3000 }, false);
+  expect(v.frame).toEqual(before);
+  // Another part keeps the zoom, unless it is to be fitted.
+  for (const area of [{ x: 5, y: 0, w: 4000, h: 3000 }, { x: 5, y: 5, w: 4000, h: 3000 }, { x: 5, y: 5, w: 90, h: 3000 }, { x: 5, y: 5, w: 90, h: 80 }]) {
+    v.show(area, false);
+    expect(v.scale).toBe(1);
+    expect(v.frame).toMatchObject({ w: area.w, h: area.h });
+  }
+  v.show({ x: 0, y: 0, w: 4000, h: 3000 }, true);
+  expect(v.scale).toBeLessThan(1);
+});

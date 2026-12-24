@@ -40,7 +40,8 @@ pub fn start(app: &AppHandle) {
                         let app = app.clone();
                         // A thread of its own: it may have to wait for the user to pick something.
                         std::thread::spawn(move || {
-                            if let Err(err) = serve(&app, &client) {
+                            let answer = |request| answer(&app, request);
+                            if let Err(err) = serve(&client, answer) {
                                 log::warn!("a request of snapter-cli got no answer: {err}");
                             }
                         });
@@ -73,9 +74,9 @@ pub fn update_path(on: bool) {
     }
 }
 
-fn serve(app: &AppHandle, client: &File) -> io::Result<()> {
+fn serve(client: &File, answer: impl FnOnce(Request) -> Result<Answer, Refusal>) -> io::Result<()> {
     let (reply, png) = match receive::<Request>(&mut BufReader::new(client)) {
-        Ok(request) => match answer(app, request) {
+        Ok(request) => match answer(request) {
             Ok(answer) => answer,
             Err(refusal) => (Reply::Refused(refusal), Vec::new()),
         },
@@ -105,30 +106,12 @@ impl From<AppError> for Refusal {
 
 fn answer(app: &AppHandle, request: Request) -> Result<Answer, Refusal> {
     let state = app.state::<AppState>();
-    if !state.config.snapshot().settings.agent_access {
-        return Err(Refusal::off());
-    }
+    check_access(&state)?;
     match request {
-        Request::Latest { full } => {
-            let newest = state.library.list(None, 1)?.pop();
-            let newest = newest.ok_or_else(|| Refusal::failed("There are no captures yet."))?;
-            Ok(finished(app, &newest.id, full)?)
-        }
+        Request::Latest { full } => Ok(finished(app, &newest(&state)?, full)?),
         Request::Get { id, full } => Ok(finished(app, &id, full)?),
         Request::List { limit, titles } => {
-            let captures = state.library.list(None, limit.clamp(1, MAX_LIST))?;
-            let captures = captures
-                .into_iter()
-                .map(|info| Listed {
-                    edited: state.library.is_edited(&info.id),
-                    id: info.id,
-                    created: info.created,
-                    width: info.width,
-                    height: info.height,
-                    canvas: info.canvas,
-                    title: titles.then_some(info.title),
-                })
-                .collect();
+            let captures = list(&state, limit, titles)?;
             Ok((Reply::List { captures }, Vec::new()))
         }
         Request::Pick { full } => match capture::pick_for_agent(app)? {
@@ -137,6 +120,38 @@ fn answer(app: &AppHandle, request: Request) -> Result<Answer, Refusal> {
             None => Err(Refusal::canceled()),
         },
     }
+}
+
+fn check_access(state: &AppState) -> Result<(), Refusal> {
+    if state.config.snapshot().settings.agent_access {
+        Ok(())
+    } else {
+        Err(Refusal::off())
+    }
+}
+
+/// The id of the newest capture.
+fn newest(state: &AppState) -> Result<String, Refusal> {
+    let newest = state.library.list(None, 1)?.pop();
+    newest
+        .map(|info| info.id)
+        .ok_or_else(|| Refusal::failed("There are no captures yet."))
+}
+
+fn list(state: &AppState, limit: usize, titles: bool) -> AppResult<Vec<Listed>> {
+    let captures = state.library.list(None, limit.clamp(1, MAX_LIST))?;
+    Ok(captures
+        .into_iter()
+        .map(|info| Listed {
+            edited: state.library.is_edited(&info.id),
+            id: info.id,
+            created: info.created,
+            width: info.width,
+            height: info.height,
+            canvas: info.canvas,
+            title: titles.then_some(info.title),
+        })
+        .collect())
 }
 
 /// A capture with everything the user drew on it.
@@ -174,17 +189,8 @@ struct Draw<'a> {
 /// Has the page draw the finished picture.
 fn draw(app: &AppHandle, id: &str) -> AppResult<Pixels> {
     let state = app.state::<AppState>();
-    if !state.drawings.wait_for_page(PAGE_TIMEOUT) {
-        return Err(AppError::Unavailable("The editor didn't start.".into()));
-    }
-    let (request, drawn) = state.drawings.ask();
-    app.emit(EVENT_DRAW, Draw { request, id })?;
-    let result = drawn.recv_timeout(DRAW_TIMEOUT);
-    state.drawings.forget(request);
-    result.unwrap_or_else(|_| {
-        Err(AppError::Unavailable(
-            "The editor didn't draw the picture in time.".into(),
-        ))
+    state.drawings.draw(PAGE_TIMEOUT, DRAW_TIMEOUT, |request| {
+        Ok(app.emit(EVENT_DRAW, Draw { request, id })?)
     })
 }
 
@@ -211,6 +217,27 @@ impl Drawings {
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = true;
         self.page_got_ready.notify_all();
+    }
+
+    /// Gets a picture from the page, which `send` asks for it by its number.
+    fn draw(
+        &self,
+        page_patience: Duration,
+        draw_patience: Duration,
+        send: impl FnOnce(u64) -> AppResult<()>,
+    ) -> AppResult<Pixels> {
+        if !self.wait_for_page(page_patience) {
+            return Err(AppError::Unavailable("The editor didn't start.".into()));
+        }
+        let (request, drawn) = self.ask();
+        send(request)?;
+        let result = drawn.recv_timeout(draw_patience);
+        self.forget(request);
+        result.unwrap_or_else(|_| {
+            Err(AppError::Unavailable(
+                "The editor didn't draw the picture in time.".into(),
+            ))
+        })
     }
 
     fn wait_for_page(&self, patience: Duration) -> bool {
@@ -259,6 +286,7 @@ impl Drawings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::TestApp;
 
     fn image(width: u32, height: u32) -> Pixels {
         Pixels::new(width, height, vec![200; (width * height * 4) as usize]).unwrap()
@@ -310,5 +338,156 @@ mod tests {
             assert!(drawings.wait_for_page(Duration::from_secs(20)));
         });
         assert!(drawings.wait_for_page(Duration::ZERO));
+    }
+
+    #[test]
+    fn nothing_is_given_away_until_the_user_allows_it() {
+        let app = TestApp::new("access");
+        assert_eq!(check_access(&app), Err(Refusal::off()));
+        app.config.update(|c| c.settings.agent_access = true);
+        assert_eq!(check_access(&app), Ok(()));
+        // It counts at once, also when it is turned off again.
+        app.config.update(|c| c.settings.agent_access = false);
+        assert_eq!(check_access(&app), Err(Refusal::off()));
+    }
+
+    #[test]
+    fn lists_what_there_is_and_titles_only_when_asked() {
+        let app = TestApp::new("list");
+        assert_eq!(
+            newest(&app),
+            Err(Refusal::failed("There are no captures yet."))
+        );
+        assert_eq!(list(&app, 5, true).unwrap(), []);
+
+        let add = |title: &str, canvas| {
+            let (info, pixels) = capture::add(&app, image(2, 1), title, canvas, false).unwrap();
+            capture::store_quietly(&app, &info.id, &pixels).unwrap();
+            // Ids are times in milliseconds. The next one is to be newer.
+            std::thread::sleep(Duration::from_millis(3));
+            info.id
+        };
+        let first = add("Inbox", false);
+        let second = add("", true);
+        app.library
+            .write_edits(&first, r#"{"items":[{"type":"arrow"}]}"#)
+            .unwrap();
+        assert_eq!(newest(&app).unwrap(), second);
+
+        let captures = list(&app, 5, false).unwrap();
+        let shown: Vec<_> = captures
+            .iter()
+            .map(|c| (c.id.as_str(), c.edited, c.canvas, c.title.as_deref()))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                (second.as_str(), false, true, None),
+                (first.as_str(), true, false, None)
+            ]
+        );
+        let titles = list(&app, 5, true).unwrap();
+        assert_eq!(titles[1].title.as_deref(), Some("Inbox"));
+        // At least one, whatever was asked for.
+        assert_eq!(list(&app, 0, false).unwrap().len(), 1);
+    }
+
+    /// Sends `request` through a real pipe, answered by `answer`. Returns all that came back.
+    fn ask_through_a_pipe(
+        name: &str,
+        request: &[u8],
+        answer: impl FnOnce(Request) -> Result<Answer, Refusal> + Send,
+    ) -> (io::Result<()>, Vec<u8>) {
+        use std::io::Read;
+        let folder = format!("test-server-{name}-{}", std::process::id());
+        let name = pipe::name_for(std::path::Path::new(&folder));
+        let mut listener = pipe::Listener::new(&name).unwrap();
+        std::thread::scope(|scope| {
+            let served = scope.spawn(move || {
+                let client = listener.accept().unwrap();
+                serve(&client, answer)
+            });
+            let mut pipe = pipe::connect(&name).unwrap();
+            pipe.write_all(request).unwrap();
+            let mut received = Vec::new();
+            if request.ends_with(b"\n") {
+                pipe.read_to_end(&mut received).unwrap();
+            }
+            drop(pipe);
+            (served.join().unwrap(), received)
+        })
+    }
+
+    #[test]
+    fn every_request_gets_an_answer() {
+        let mut request = Vec::new();
+        send(&mut request, &Request::Latest { full: true }).unwrap();
+
+        let (result, received) = ask_through_a_pipe("picture", &request, |request| {
+            assert_eq!(request, Request::Latest { full: true });
+            Ok(picture("id", 7, &image(2, 1), true)?)
+        });
+        result.unwrap();
+        let mut rest = received.as_slice();
+        let Reply::Picture(sent) = receive(&mut rest).unwrap() else {
+            panic!("not a picture");
+        };
+        assert_eq!(sent.bytes, rest.len() as u64);
+        assert_eq!(Pixels::from_png(rest).unwrap(), image(2, 1));
+
+        let (result, received) =
+            ask_through_a_pipe("refused", &request, |_| Err(Refusal::canceled()));
+        result.unwrap();
+        let mut rest = received.as_slice();
+        assert_eq!(
+            receive::<Reply>(&mut rest).unwrap(),
+            Reply::Refused(Refusal::canceled())
+        );
+        assert!(rest.is_empty());
+    }
+
+    #[test]
+    fn an_unknown_request_is_refused_and_a_lost_one_is_not_answered() {
+        let never = |_| panic!("there is no request to answer");
+        let (result, received) = ask_through_a_pipe("unknown", b"{\"command\":\"dance\"}\n", never);
+        result.unwrap();
+        let Reply::Refused(refusal) = receive(&mut received.as_slice()).unwrap() else {
+            panic!("not refused");
+        };
+        assert_eq!(refusal.reason, super::super::Reason::Failed);
+        assert!(refusal.message.contains("doesn't know this request"));
+
+        let (result, received) = ask_through_a_pipe("lost", b"{\"comm", never);
+        assert!(result.is_err() && received.is_empty());
+    }
+
+    #[test]
+    fn the_page_has_to_be_there_and_draw_in_time() {
+        let (now, long) = (Duration::ZERO, Duration::from_secs(20));
+        let problem = |result: AppResult<Pixels>| result.unwrap_err().to_string();
+        let drawings = Drawings::default();
+        let shown = problem(drawings.draw(now, now, |_| panic!("nobody listens yet")));
+        assert_eq!(shown, "The editor didn't start.");
+
+        drawings.page_is_ready();
+        let shown = problem(drawings.draw(now, now, |_| Ok(())));
+        assert_eq!(shown, "The editor didn't draw the picture in time.");
+        assert!(
+            drawings.asked.lock().unwrap().waiting.is_empty(),
+            "it is not waited for any more"
+        );
+
+        let drawn = drawings.draw(now, long, |request| {
+            drawings.answer(request, Ok(image(3, 2)));
+            Ok(())
+        });
+        assert_eq!(drawn.unwrap(), image(3, 2));
+        let shown = problem(drawings.draw(now, long, |request| {
+            drawings.answer(request, Err(AppError::Unavailable("No.".into())));
+            Ok(())
+        }));
+        assert_eq!(shown, "No.");
+        let shown = problem(drawings.draw(now, long, |_| Err(AppError::NotFound)));
+        assert_eq!(shown, AppError::NotFound.to_string(), "it can't be asked");
     }
 }

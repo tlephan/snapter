@@ -373,4 +373,87 @@ mod tests {
         assert_eq!(to.pixels(), [6, 7, 10, 11]);
         assert!(Dib::new(0, 5).is_err());
     }
+
+    #[test]
+    fn cuts_only_what_is_in_the_picture() {
+        let mut image = Dib::new(4, 3).unwrap();
+        for (p, value) in image.pixels_mut().iter_mut().zip(1..) {
+            *p = value;
+        }
+        let shot = Snapshot {
+            bounds: Rect::new(-2, 10, 4, 3),
+            monitors: Vec::new(),
+            windows: Vec::new(),
+            pointer: Point::default(),
+            image,
+        };
+        // Blue is the lowest byte, and the third one of a pixel.
+        let blue = |rect| {
+            let cut = shot.cut(rect)?;
+            let values: Vec<u8> = cut.data.chunks_exact(4).map(|p| p[2]).collect();
+            Some((cut.width, cut.height, values))
+        };
+        assert_eq!(
+            blue(Rect::new(-1, 11, 2, 2)),
+            Some((2, 2, vec![6, 7, 10, 11]))
+        );
+        assert_eq!(blue(Rect::new(1, 12, 50, 50)), Some((1, 1, vec![12])));
+        assert_eq!(blue(Rect::new(2, 10, 5, 5)), None, "right next to it");
+        assert_eq!(blue(Rect::new(0, 11, 0, 5)), None);
+    }
+
+    #[test]
+    fn windows_that_cannot_be_seen_are_not_offered() {
+        use windows::core::w;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
+        };
+        assert_eq!(describe(HWND::default()), None, "it was closed");
+        // SAFETY: a plain window of a class of Windows' own. It is never shown.
+        unsafe {
+            let hidden = CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("STATIC"),
+                w!("Hidden"),
+                WS_POPUP,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let described = describe(hidden);
+            DestroyWindow(hidden).unwrap();
+            assert_eq!(described, None);
+        }
+    }
+
+    /// Only looks at the screens and windows there are. It takes no picture of them.
+    #[test]
+    fn finds_the_screens_and_what_is_on_them() {
+        use windows::Win32::UI::HiDpi::{
+            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+        };
+        // SAFETY: a plain call that applies to this thread only, as in a capture.
+        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        let everything = all_screens();
+        assert!(!everything.is_empty());
+        let screens = monitors();
+        assert!(!screens.is_empty());
+        for screen in &screens {
+            assert_eq!(screen.rect.intersect(&everything), screen.rect);
+            assert!(screen.scale >= 1.0);
+        }
+        let current = screen_under_pointer();
+        assert!(current == everything || screens.iter().any(|s| s.rect == current));
+        // Without showing their titles if this fails.
+        let seen = |w: &WindowInfo| !w.rect.intersect(&everything).is_empty();
+        assert!(windows(everything).iter().all(seen));
+        let nowhere = Rect::new(everything.right() + 50_000, 0, 10, 10);
+        assert!(windows(nowhere).is_empty());
+    }
 }

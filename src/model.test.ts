@@ -29,6 +29,7 @@ import {
   restack,
   sharedStyle,
   snapAngle,
+  textBox,
   translate,
   withStyle,
   type BlurItem,
@@ -39,6 +40,7 @@ import {
   type LineStyle,
   type Measure,
   type Style,
+  type TextItem,
 } from "./model";
 
 const style: Style = { color: "#112233", shadow: true, size: 10, fill: "none", lineStyle: "solid" };
@@ -446,5 +448,84 @@ describe("the area of a blur", () => {
     expect(area(90, 70.5, 50, 50)).toEqual({ x: 90, y: 70, w: 10, h: 10 });
     expect(area(100, 10, 20, 20)).toBeNull();
     expect(area(-30, 10, 20, 20)).toBeNull();
+  });
+});
+
+describe("every type", () => {
+  const origin = { x: 0, y: 0 };
+  const text = (fill: Style["fill"]) => ({ ...make("text", 100, 100, 100, 100, { fill }), text: "ab" }) as TextItem;
+
+  it("numbers a first step from 1, whatever else is there", () => {
+    expect(createItem("step", 2, origin, style, [make("rect", 0, 0, 9, 9)])).toMatchObject({ n: 1 });
+  });
+
+  it("draws straight lines and squares with Shift, also up and to the left", () => {
+    const line = reshape(createItem("line", 1, origin, style, []), origin, { x: 100, y: 3 }, true) as Extract<Item, { x2: number }>;
+    expect(line.y2).toBeCloseTo(0);
+    const square = reshape(createItem("rect", 1, origin, style, []), origin, { x: 20, y: -50 }, true);
+    expect(square).toMatchObject({ x: 0, y: -50, w: 50, h: 50 });
+  });
+
+  it("keeps a step and a picture after a plain click", () => {
+    expect(isWorthKeeping(make("step", 5, 5, 5, 5))).toBe(true);
+    expect(isWorthKeeping(placePicture("picture-1.png", { w: 9, h: 9 }, EMPTY_DOC, { w: 99, h: 99 }))).toBe(true);
+    expect(isWorthKeeping({ ...make("callout", 5, 5, 5, 5), text: "a" } as Item)).toBe(true);
+  });
+
+  it("leaves room around a text only on its own box", () => {
+    const [plain, solid] = [textBox(text("none"), measure), textBox(text("solid"), measure)];
+    expect(plain).toMatchObject({ x: 100, w: 20, h: 10 });
+    expect(solid).toEqual({ x: plain.x - 4, y: plain.y - 2, w: plain.w + 8, h: plain.h + 4 });
+  });
+
+  it("is caught where it is drawn", () => {
+    expect(on(make("arrow", 0, 0, 100, 0), 50, 5)).toBe(true);
+    expect(on(make("arrow", 0, 0, 100, 0), 50, 50)).toBe(false);
+    expect(on(make("step", 50, 50, 50, 50), 53, 53)).toBe(true);
+    expect(on(make("step", 50, 50, 50, 50), 60, 60)).toBe(false);
+    expect(on(text("none"), 110, 100)).toBe(true);
+    expect(on(text("none"), 200, 100)).toBe(false);
+  });
+
+  it("resizes evenly from every corner", () => {
+    const r = { x: 10, y: 10, w: 100, h: 50 };
+    expect(resizeBox(r, "se", { x: 40, y: 20 }, true)).toEqual({ x: 10, y: 10, w: 30, h: 30 });
+    expect(resizeBox(r, "ne", { x: 40, y: 50 }, true)).toEqual({ x: 10, y: 30, w: 30, h: 30 });
+    expect(resizeBox(r, "sw", { x: 90, y: 20 }, true)).toEqual({ x: 90, y: 10, w: 20, h: 20 });
+    // A side has no other one to be even with.
+    expect(resizeBox(r, "e", { x: 40, y: 999 }, true)).toEqual({ x: 10, y: 10, w: 30, h: 50 });
+  });
+
+  it("turns either end of a line in steps with Shift", () => {
+    const line = make("line", 0, 0, 100, 0);
+    const end = dragHandle(line, "end", { x: 50, y: 2 }, true, measure) as Extract<Item, { x2: number }>;
+    expect([end.x1, end.y1]).toEqual([0, 0]);
+    expect(end.y2).toBeCloseTo(0);
+    const start = dragHandle(line, "start", { x: 50, y: 2 }, true, measure) as Extract<Item, { x2: number }>;
+    expect(start.y1).toBeCloseTo(0);
+    expect([start.x2, start.y2]).toEqual([100, 0]);
+  });
+
+  it("has no handles on a stroke, and moves only the tip of a callout by its tip", () => {
+    const pen = make("pen", 0, 0, 50, 50);
+    expect(handlesOf(pen, measure)).toEqual([]);
+    expect(dragHandle(pen, "se", { x: 9, y: 9 }, false, measure)).toBe(pen);
+    const callout = make("callout", 0, 0, 50, 50);
+    expect(dragHandle(callout, "tip", { x: 7, y: 8 }, false, measure)).toEqual({ ...callout, tx: 7, ty: 8 });
+  });
+
+  it("falls back to its own color when none of the items shows one", () => {
+    expect(sharedStyle([make("blur", 0, 0, 9, 9)]).style.color).toBe(style.color);
+  });
+
+  it("names no files for what isn't a picture", () => {
+    expect(pictureFiles({ ...EMPTY_DOC, items: [make("rect", 0, 0, 9, 9)] })).toEqual([]);
+  });
+
+  it("opens with its fill, or none if that isn't one", () => {
+    const parse = (fill: unknown) =>
+      parseDoc(JSON.stringify({ items: [{ ...make("rect", 1, 1, 50, 50), fill }] }), { w: 99, h: 99 }).items[0];
+    for (const fill of ["none", "tint", "solid"]) expect(parse(fill)).toMatchObject({ fill });
+    for (const fill of ["striped", null, 1]) expect(parse(fill)).toMatchObject({ fill: "none" });
   });
 });

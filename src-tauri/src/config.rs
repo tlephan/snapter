@@ -251,4 +251,49 @@ mod tests {
         assert!(dir.join("config.json.bad").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn the_known_themes_stay() {
+        for theme in ["system", "light", "dark"] {
+            let settings = Settings {
+                theme: theme.into(),
+                ..Default::default()
+            };
+            assert_eq!(settings.sanitized().theme, theme);
+        }
+    }
+
+    #[test]
+    fn a_config_that_cannot_be_read_or_written_is_not_a_first_start() {
+        let dir = std::env::temp_dir().join(format!("snapter-config-io-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        // A folder has its name, so it exists but can't be read.
+        let path = dir.join("config.json");
+        fs::create_dir_all(&path).unwrap();
+        let store = ConfigStore::load(path.clone());
+        assert!(!store.is_new);
+        assert_eq!(store.snapshot().settings, Settings::default());
+        assert!(!dir.join("config.json.bad").exists());
+
+        assert!(store.save().is_err());
+        // It wasn't written, so the next save tries again although nothing changed.
+        fs::remove_dir(&path).unwrap();
+        store.save().unwrap();
+        assert!(path.is_file());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_panic_elsewhere_does_not_lose_the_config() {
+        let store = ConfigStore::load(std::env::temp_dir().join("snapter-no-such-config.json"));
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            store.update(|c| {
+                c.settings.theme = "dark".into();
+                // Without the message of a real panic.
+                std::panic::resume_unwind(Box::new(()));
+            });
+        }));
+        assert!(panicked.is_err() && store.inner.is_poisoned());
+        assert_eq!(store.snapshot().settings.theme, "dark");
+    }
 }

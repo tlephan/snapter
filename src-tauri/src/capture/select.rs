@@ -370,4 +370,23 @@ mod tests {
         assert_eq!(b.inflate(2), Rect::new(3, 6, 14, 14));
         assert_eq!(b.offset(-5, -8), a);
     }
+
+    #[test]
+    fn without_a_known_screen_everything_is_the_screen() {
+        let bounds = Rect::new(-500, 0, 1500, 800);
+        let s = Selector::new(bounds, Vec::new(), Vec::new(), p(0, 0));
+        assert_eq!(s.monitor().scale, 1.0);
+        assert_eq!(s.target().rect, bounds);
+    }
+
+    #[test]
+    fn empty_rectangles_add_nothing() {
+        let a = Rect::new(3, 4, 10, 10);
+        assert_eq!(a.union(&Rect::new(90, 90, 0, 5)), a);
+        assert_eq!(Rect::new(90, 90, 5, 0).union(&a), a);
+        assert!(Rect::new(0, 0, -1, 5).is_empty() && !a.is_empty());
+        // The right and bottom edges are the first pixels outside.
+        assert!(a.contains(p(3, 4)) && a.contains(p(12, 13)));
+        assert!(!a.contains(p(13, 13)) && !a.contains(p(12, 14)));
+    }
 }

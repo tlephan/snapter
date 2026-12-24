@@ -46,18 +46,23 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
                 return;
             };
             let settings = state.config.snapshot().settings;
-            let mode = [
-                (&settings.capture_shortcut, Mode::Area),
-                (&settings.screen_shortcut, Mode::Screen),
-                (&settings.repeat_shortcut, Mode::Repeat),
-            ]
-            .into_iter()
-            .find(|(text, _)| parse(text) == Some(*shortcut));
-            if let Some((_, mode)) = mode {
+            if let Some(mode) = mode_of(&settings, shortcut) {
                 capture::start(app, capture::Request::now(mode));
             }
         })
         .build()
+}
+
+/// What a shortcut captures.
+fn mode_of(settings: &Settings, shortcut: &Shortcut) -> Option<Mode> {
+    [
+        (&settings.capture_shortcut, Mode::Area),
+        (&settings.screen_shortcut, Mode::Screen),
+        (&settings.repeat_shortcut, Mode::Repeat),
+    ]
+    .into_iter()
+    .find(|(text, _)| parse(text) == Some(*shortcut))
+    .map(|(_, mode)| mode)
 }
 
 /// Turns all shortcuts off.
@@ -138,11 +143,15 @@ pub fn print_screen_is_windows_own() -> bool {
             Some(&mut size),
         )
     };
-    if result.is_ok() {
-        value != 0
-    } else {
-        // Never changed: it is on by default since this build of Windows 11.
-        windows_build() >= 22_631
+    snipping_tool_has_it(result.is_ok().then_some(value), windows_build())
+}
+
+/// `setting` is what the user chose, if they ever did.
+fn snipping_tool_has_it(setting: Option<u32>, build: u32) -> bool {
+    match setting {
+        Some(value) => value != 0,
+        // It is on by default since this build of Windows 11.
+        None => build >= 22_631,
     }
 }
 
@@ -211,5 +220,31 @@ mod tests {
     #[test]
     fn reads_the_windows_build() {
         assert!(windows_build() >= 10_240, "{}", windows_build());
+    }
+
+    #[test]
+    fn each_shortcut_starts_its_own_kind_of_capture() {
+        let settings = Settings {
+            capture_shortcut: "PrintScreen".into(),
+            screen_shortcut: "Ctrl+Alt+KeyJ".into(),
+            repeat_shortcut: String::new(),
+            ..Default::default()
+        };
+        let mode = |text| mode_of(&settings, &parse(text).unwrap());
+        assert_eq!(mode("PrintScreen"), Some(Mode::Area));
+        assert_eq!(mode("ctrl+alt+keyj"), Some(Mode::Screen));
+        assert_eq!(mode("Shift+PrintScreen"), None, "it is off");
+        let settings = Settings::default();
+        let repeat = parse(REPEAT_DEFAULTS[0]).unwrap();
+        assert_eq!(mode_of(&settings, &repeat), Some(Mode::Repeat));
+    }
+
+    #[test]
+    fn windows_has_print_screen_unless_that_is_turned_off() {
+        assert!(snipping_tool_has_it(Some(1), 19_045));
+        assert!(!snipping_tool_has_it(Some(0), 26_100));
+        // Never set: it depends on what is the default.
+        assert!(snipping_tool_has_it(None, 22_631));
+        assert!(!snipping_tool_has_it(None, 22_621));
     }
 }

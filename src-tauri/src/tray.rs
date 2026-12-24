@@ -50,18 +50,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .tooltip("Snapter")
         .menu(&menu)
         .show_menu_on_left_click(false)
-        .on_menu_event(|app, event| {
-            let start = |mode, delay| capture::start(app, capture::Request::from_app(mode, delay));
-            match event.id().as_ref() {
-                MENU_AREA => start(Mode::Area, Duration::ZERO),
-                MENU_SCREEN => start(Mode::Screen, Duration::ZERO),
-                MENU_REPEAT => start(Mode::Repeat, Duration::ZERO),
-                MENU_OPEN => reveal_main_window(app),
-                MENU_QUIT => request_quit(app),
-                other => {
-                    if let Some(delay) = delay_of(other) {
-                        start(Mode::Area, delay);
-                    }
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            MENU_OPEN => reveal_main_window(app),
+            MENU_QUIT => request_quit(app),
+            other => {
+                if let Some((mode, delay)) = capture_of(other) {
+                    capture::start(app, capture::Request::from_app(mode, delay));
                 }
             }
         })
@@ -80,6 +74,16 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     }
     builder.build(app)?;
     Ok(())
+}
+
+/// What a menu item captures, and after which delay, if it is one that does.
+fn capture_of(id: &str) -> Option<(Mode, Duration)> {
+    match id {
+        MENU_AREA => Some((Mode::Area, Duration::ZERO)),
+        MENU_SCREEN => Some((Mode::Screen, Duration::ZERO)),
+        MENU_REPEAT => Some((Mode::Repeat, Duration::ZERO)),
+        other => delay_of(other).map(|delay| (Mode::Area, delay)),
+    }
 }
 
 /// The delay a menu item stands for, if it is one of those.
@@ -141,5 +145,20 @@ mod tests {
             .filter_map(|rest| rest.split('"').next()?.parse().ok())
             .collect();
         assert_eq!(offered, DELAYS);
+    }
+
+    #[test]
+    fn each_item_captures_what_it_says() {
+        let now = Duration::ZERO;
+        assert_eq!(capture_of(MENU_AREA), Some((Mode::Area, now)));
+        assert_eq!(capture_of(MENU_SCREEN), Some((Mode::Screen, now)));
+        assert_eq!(capture_of(MENU_REPEAT), Some((Mode::Repeat, now)));
+        assert_eq!(
+            capture_of("delayed-5"),
+            Some((Mode::Area, Duration::from_secs(5)))
+        );
+        for other in [MENU_OPEN, MENU_QUIT, "delayed-", ""] {
+            assert_eq!(capture_of(other), None, "{other}");
+        }
     }
 }

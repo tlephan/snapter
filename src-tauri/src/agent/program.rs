@@ -71,11 +71,7 @@ pub fn run() -> ExitCode {
             Ok(text) => print(&text),
             Err(refusal) => {
                 complain(&refusal.message);
-                ExitCode::from(match refusal.reason {
-                    Reason::Off => ACCESS_OFF,
-                    Reason::Canceled => CANCELED,
-                    Reason::Failed => FAILED,
-                })
+                ExitCode::from(exit_code(refusal.reason))
             }
         },
         Err(message) => {
@@ -84,6 +80,14 @@ pub fn run() -> ExitCode {
             ));
             ExitCode::from(WRONG_USE)
         }
+    }
+}
+
+fn exit_code(reason: Reason) -> u8 {
+    match reason {
+        Reason::Off => ACCESS_OFF,
+        Reason::Canceled => CANCELED,
+        Reason::Failed => FAILED,
     }
 }
 
@@ -262,13 +266,16 @@ impl From<io::Error> for Refusal {
 
 /// Asks the app, and returns what to print.
 fn carry_out(ask: &Ask) -> Result<String, Refusal> {
-    let pipe = reach_app()?;
+    talk(&reach_app()?, ask)
+}
+
+fn talk(mut pipe: &fs::File, ask: &Ask) -> Result<String, Refusal> {
     if let Request::Pick { .. } = ask.request {
-        let_it_come_to_the_front(&pipe);
+        let_it_come_to_the_front(pipe);
     }
     let lost = |_| Refusal::failed("Snapter closed before it could answer.");
-    send(&mut &pipe, &ask.request).map_err(lost)?;
-    let mut from = BufReader::new(&pipe);
+    send(&mut pipe, &ask.request).map_err(lost)?;
+    let mut from = BufReader::new(pipe);
     let reply = receive::<Reply>(&mut from).map_err(|err| match err.kind() {
         io::ErrorKind::InvalidData => Refusal::failed(format!(
             "Snapter is another version than {NAME}. Quit it from its tray icon and try again."
@@ -284,7 +291,8 @@ fn carry_out(ask: &Ask) -> Result<String, Refusal> {
             if png.len() as u64 != picture.bytes {
                 return Err(lost(io::ErrorKind::UnexpectedEof.into()));
             }
-            let path = write_picture(&picture.id, &png, ask.out.as_deref())
+            let temp = std::env::temp_dir();
+            let path = write_picture(&picture.id, &png, ask.out.as_deref(), &temp)
                 .map_err(|err| Refusal::failed(format!("The picture can't be written: {err}")))?;
             Ok(show_picture(&picture, &path, ask.json))
         }
@@ -297,12 +305,6 @@ fn carry_out(ask: &Ask) -> Result<String, Refusal> {
 fn reach_app() -> Result<fs::File, Refusal> {
     // Asked for again each time: when it starts, the app may move the folder of an earlier version.
     let connect = || pipe::connect(&pipe::name_for(&paths::data_root()?));
-    let unreachable = |err: io::Error| {
-        Refusal::failed(format!(
-            "Snapter can't be reached: {err} If this program runs in a sandbox, or Snapter \
-             runs as administrator, Windows keeps them apart."
-        ))
-    };
     match connect() {
         Ok(pipe) => return Ok(pipe),
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
@@ -315,23 +317,44 @@ fn reach_app() -> Result<fs::File, Refusal> {
     let app = std::env::current_exe()?.with_file_name("snapter.exe");
     let process = start(&app)
         .map_err(|err| Refusal::failed(format!("{} can't be started: {err}", app.display())))?;
+    let has_ended = || {
+        // SAFETY: the handle is open, and this doesn't wait.
+        unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) == WAIT_OBJECT_0 }
+    };
+    wait_for_app(connect, has_ended, START_TIMEOUT, HANDOVER_TIMEOUT)
+}
+
+fn unreachable(err: io::Error) -> Refusal {
+    Refusal::failed(format!(
+        "Snapter can't be reached: {err} If this program runs in a sandbox, or Snapter runs as \
+         administrator, Windows keeps them apart."
+    ))
+}
+
+/// Tries to `connect` to the app that was just started, until it is there or the time is up. The
+/// app `has_ended` when it left the work to another one.
+fn wait_for_app<T>(
+    mut connect: impl FnMut() -> io::Result<T>,
+    has_ended: impl Fn() -> bool,
+    start_timeout: Duration,
+    handover_timeout: Duration,
+) -> Result<T, Refusal> {
     let started = Instant::now();
     let mut ended: Option<Instant> = None;
     loop {
-        // SAFETY: the handle is open, and this doesn't wait.
-        if unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) } == WAIT_OBJECT_0 {
+        if has_ended() {
             ended.get_or_insert_with(Instant::now);
         }
         match connect() {
             Ok(pipe) => return Ok(pipe),
             Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(unreachable(err)),
-            Err(_) if ended.is_some_and(|at| at.elapsed() > HANDOVER_TIMEOUT) => {
+            Err(_) if ended.is_some_and(|at| at.elapsed() > handover_timeout) => {
                 return Err(Refusal::failed(
                     "Snapter is running, but as an older version or with another data folder. \
                      Quit it from its tray icon and try again.",
                 ))
             }
-            Err(_) if started.elapsed() > START_TIMEOUT => {
+            Err(_) if started.elapsed() > start_timeout => {
                 return Err(Refusal::failed("Snapter didn't start in time."))
             }
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
@@ -394,8 +417,8 @@ fn let_it_come_to_the_front(pipe: &fs::File) {
     }
 }
 
-/// Returns the full path of the file.
-fn write_picture(id: &str, png: &[u8], out: Option<&Path>) -> io::Result<PathBuf> {
+/// Returns the full path of the file: `out`, or else one in a folder in `temp`.
+fn write_picture(id: &str, png: &[u8], out: Option<&Path>, temp: &Path) -> io::Result<PathBuf> {
     let path = match out {
         Some(path) => std::path::absolute(path)?,
         None => {
@@ -403,7 +426,7 @@ fn write_picture(id: &str, png: &[u8], out: Option<&Path>) -> io::Result<PathBuf
             if !is_id(id) {
                 return Err(io::ErrorKind::InvalidData.into());
             }
-            let folder = std::env::temp_dir().join("snapter");
+            let folder = temp.join("snapter");
             fs::create_dir_all(&folder)?;
             // Also what the program handed out when it was called snaparrow-cli.
             for folder in [&folder, &folder.with_file_name("snaparrow")] {
@@ -745,5 +768,224 @@ mod tests {
         delete_old_pictures(&folder, now + KEEP_PICTURES + Duration::from_secs(60));
         assert!(!ours.exists() && !unfinished.exists() && other.exists());
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_uninstaller_has_a_word_of_its_own() {
+        assert_eq!(parse_strs(&[LEAVE_PATH]), Ok(Command::LeavePath));
+        assert_eq!(
+            parse_strs(&["latest", LEAVE_PATH]).unwrap_err(),
+            "unknown option '--leave-path'",
+            "only on its own"
+        );
+        assert_eq!(
+            parse_strs(&["latest", "help"]).unwrap_err(),
+            "unexpected argument 'help'"
+        );
+    }
+
+    #[test]
+    fn arguments_that_are_not_text_are_no_command() {
+        use std::os::windows::ffi::OsStringExt;
+        // Half of a surrogate pair.
+        let odd = || OsString::from_wide(&[0xd800]);
+        assert_eq!(parse([odd()]).unwrap_err(), "unknown command '\u{fffd}'");
+        assert_eq!(
+            parse(["list".into(), "--limit".into(), odd()]).unwrap_err(),
+            "--limit needs a number from 1 to 100"
+        );
+    }
+
+    #[test]
+    fn exit_codes_say_what_went_wrong() {
+        // As the help says.
+        assert_eq!(exit_code(Reason::Failed), 1);
+        assert_eq!(exit_code(Reason::Canceled), 3);
+        assert_eq!(exit_code(Reason::Off), 4);
+    }
+
+    #[test]
+    fn lists_say_what_a_capture_is() {
+        assert_eq!(show_list(&[], false), "There are no captures yet.\n");
+        let capture = Listed {
+            id: ID.into(),
+            created: 0,
+            width: 1920,
+            height: 1080,
+            edited: true,
+            canvas: true,
+            title: Some(String::new()),
+        };
+        let line = show_list(std::slice::from_ref(&capture), false);
+        assert!(line.ends_with("  1920x1080    canvas  edited\n"), "{line}");
+        let titled = Listed {
+            title: Some("Inbox".into()),
+            ..capture
+        };
+        let shown: serde_json::Value = serde_json::from_str(&show_list(&[titled], true)).unwrap();
+        assert_eq!(shown[0]["title"], "Inbox");
+        assert_eq!(shown[0]["canvas"], true);
+    }
+
+    /// An empty folder.
+    fn scratch(name: &str) -> PathBuf {
+        let folder =
+            std::env::temp_dir().join(format!("snapter-cli-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    /// What `ask` comes to when the app answers with these bytes and closes.
+    fn answered(name: &str, ask: &Ask, reply: &[u8]) -> Result<String, Refusal> {
+        let folder = format!("test-program-{name}-{}", std::process::id());
+        let name = pipe::name_for(Path::new(&folder));
+        let mut listener = pipe::Listener::new(&name).unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                let client = listener.accept().unwrap();
+                let request: Request = receive(&mut BufReader::new(&client)).unwrap();
+                assert_eq!(request, ask.request);
+                (&client).write_all(reply).unwrap();
+                // Until it is read. It may be gone before that.
+                let _ = client.sync_all();
+            });
+            talk(&pipe::connect(&name).unwrap(), ask)
+        })
+    }
+
+    fn wire(reply: &Reply, more: &[u8]) -> Vec<u8> {
+        let mut wire = Vec::new();
+        send(&mut wire, reply).unwrap();
+        wire.extend_from_slice(more);
+        wire
+    }
+
+    #[test]
+    fn a_picture_from_the_app_becomes_a_file() {
+        let folder = scratch("picture");
+        let picture = |id: &str, bytes| {
+            Reply::Picture(Picture {
+                id: id.into(),
+                created: 0,
+                width: 1,
+                height: 1,
+                full_width: 1,
+                full_height: 1,
+                bytes,
+            })
+        };
+        let file = folder.join("bug.png");
+        let to = |out: &Path| Ask {
+            out: Some(out.to_owned()),
+            ..ask(Request::Pick { full: false })
+        };
+        let printed = answered("file", &to(&file), &wire(&picture(ID, 3), b"PNG")).unwrap();
+        assert_eq!(printed, format!("{}\n", file.display()));
+        assert_eq!(fs::read(&file).unwrap(), b"PNG");
+
+        // Half a picture is none, and leaves the file that was there.
+        let err = answered("half", &to(&file), &wire(&picture(ID, 10), b"half")).unwrap_err();
+        assert_eq!(err.message, "Snapter closed before it could answer.");
+        assert_eq!(fs::read(&file).unwrap(), b"PNG");
+
+        let nowhere = folder.join("gone").join("bug.png");
+        let err = answered("nowhere", &to(&nowhere), &wire(&picture(ID, 3), b"PNG")).unwrap_err();
+        assert!(
+            err.message.starts_with("The picture can't be written: "),
+            "{}",
+            err.message
+        );
+        fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn other_answers_of_the_app() {
+        let latest = ask(Request::Latest { full: false });
+        let refused = wire(&Reply::Refused(Refusal::canceled()), b"");
+        assert_eq!(
+            answered("canceled", &latest, &refused),
+            Err(Refusal::canceled())
+        );
+        let empty = wire(&Reply::List { captures: vec![] }, b"");
+        let list = ask(Request::List {
+            limit: 1,
+            titles: false,
+        });
+        assert_eq!(
+            answered("list", &list, &empty).unwrap(),
+            "There are no captures yet.\n"
+        );
+        let err = answered("version", &latest, b"{\"reply\":\"film\"}\n").unwrap_err();
+        assert!(err.message.contains("another version"), "{}", err.message);
+        let err = answered("closed", &latest, b"").unwrap_err();
+        assert_eq!(err.message, "Snapter closed before it could answer.");
+        assert_eq!(err.reason, Reason::Failed);
+    }
+
+    #[test]
+    fn pictures_go_to_the_temporary_folder_and_replace_old_ones() {
+        let temp = scratch("temp");
+        let old = |folder: &str| {
+            let file = temp.join(folder).join("20261201-120000-000.png");
+            fs::create_dir_all(temp.join(folder)).unwrap();
+            fs::write(&file, b"old").unwrap();
+            let time = SystemTime::now() - 2 * KEEP_PICTURES;
+            let opened = fs::File::options().write(true).open(&file).unwrap();
+            opened.set_modified(time).unwrap();
+            file
+        };
+        // The second folder is from when the program was called snaparrow-cli.
+        let before = [old("snapter"), old("snaparrow")];
+        let path = write_picture(ID, b"PNG", None, &temp).unwrap();
+        assert_eq!(path, temp.join("snapter").join(format!("{ID}.png")));
+        assert_eq!(fs::read(&path).unwrap(), b"PNG");
+        assert!(before.iter().all(|file| !file.exists()));
+
+        for id in ["..", "..\\..\\evil", ""] {
+            let err = write_picture(id, b"PNG", None, &temp).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{id}");
+        }
+        assert_eq!(fs::read_dir(temp.join("snapter")).unwrap().count(), 1);
+        fs::remove_dir_all(&temp).unwrap();
+    }
+
+    #[test]
+    fn waits_for_the_app_to_start() {
+        let (soon, long) = (Duration::from_millis(1), Duration::from_secs(60));
+        let missing = || io::Error::from(io::ErrorKind::NotFound);
+
+        let mut tries = 0;
+        let reached = wait_for_app(
+            || {
+                tries += 1;
+                if tries < 3 {
+                    Err(missing())
+                } else {
+                    Ok("pipe")
+                }
+            },
+            // Another one took over, and that is the one that answers.
+            || true,
+            long,
+            long,
+        );
+        assert_eq!(reached.unwrap(), "pipe");
+        assert_eq!(tries, 3);
+
+        let failed = |error: fn() -> io::Error, has_ended: bool, start, handover| {
+            let result = wait_for_app(|| Err::<(), _>(error()), || has_ended, start, handover);
+            result.unwrap_err().message
+        };
+        let message = failed(|| io::ErrorKind::NotFound.into(), false, soon, soon);
+        assert_eq!(message, "Snapter didn't start in time.");
+        let message = failed(|| io::ErrorKind::NotFound.into(), true, long, soon);
+        assert!(message.starts_with("Snapter is running, but"), "{message}");
+        // Trying again wouldn't help.
+        let message = failed(|| io::ErrorKind::PermissionDenied.into(), false, long, long);
+        assert!(
+            message.starts_with("Snapter can't be reached: "),
+            "{message}"
+        );
     }
 }

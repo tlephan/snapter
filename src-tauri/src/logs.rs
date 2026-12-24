@@ -164,4 +164,34 @@ mod tests {
         drop(logger);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    #[test]
+    fn leaves_what_it_cannot_or_must_not_delete() {
+        use std::os::windows::ffi::OsStringExt;
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let dir = std::env::temp_dir().join(format!("snapter-logs-kept-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let today = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
+        let now = SystemTime::now();
+        assert!(prune(&dir, today, now).is_err(), "there is no such folder");
+
+        fs::create_dir_all(dir.join("snapter-2020-01-01.log")).unwrap();
+        // A name that isn't text: half of a surrogate pair.
+        fs::write(dir.join(std::ffi::OsString::from_wide(&[0xd800])), b"x").unwrap();
+        let open = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(dir.join("snapter-2020-01-02.log"))
+            .unwrap();
+        assert_eq!(prune(&dir, today, now).unwrap(), 0);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+
+        drop(open);
+        assert_eq!(prune(&dir, today, now).unwrap(), 1, "tried again");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

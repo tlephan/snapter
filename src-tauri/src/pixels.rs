@@ -330,4 +330,57 @@ mod tests {
         .unwrap();
         assert_eq!(checker.thumbnail(1, 1).data, [128, 128, 128, 255]);
     }
+
+    /// Pictures the user opens can be of any kind.
+    #[test]
+    fn every_kind_of_png_becomes_rgba() {
+        use png::{BitDepth, ColorType};
+        let read = |color, depth, data: &[u8]| {
+            let mut file = Vec::new();
+            let mut encoder = png::Encoder::new(&mut file, 2, 1);
+            encoder.set_color(color);
+            encoder.set_depth(depth);
+            if color == ColorType::Indexed {
+                encoder.set_palette(vec![1, 2, 3, 4, 5, 6]);
+            }
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(data).unwrap();
+            writer.finish().unwrap();
+            Pixels::from_png(&file).unwrap().data
+        };
+        let eight = BitDepth::Eight;
+        assert_eq!(
+            read(ColorType::Grayscale, eight, &[7, 9]),
+            [7, 7, 7, 255, 9, 9, 9, 255]
+        );
+        assert_eq!(
+            read(ColorType::GrayscaleAlpha, eight, &[7, 0, 9, 128]),
+            [7, 7, 7, 0, 9, 9, 9, 128]
+        );
+        assert_eq!(
+            read(ColorType::Indexed, eight, &[1, 0]),
+            [4, 5, 6, 255, 1, 2, 3, 255]
+        );
+        assert_eq!(
+            read(ColorType::Grayscale, BitDepth::Sixteen, &[0, 0, 255, 255]),
+            [0, 0, 0, 255, 255, 255, 255, 255]
+        );
+        assert_eq!(
+            read(ColorType::Grayscale, BitDepth::One, &[0b0100_0000]),
+            [0, 0, 0, 255, 255, 255, 255, 255]
+        );
+    }
+
+    #[test]
+    fn a_png_that_ends_too_soon_is_refused() {
+        let file = gradient(37, 21, 255).to_png().unwrap();
+        assert!(Pixels::from_png(&file[..file.len() / 2]).is_err());
+    }
+
+    #[test]
+    fn see_through_parts_are_white_where_there_is_no_alpha() {
+        let image = Pixels::new(3, 1, vec![9, 8, 7, 255, 9, 8, 7, 0, 0, 0, 0, 128]).unwrap();
+        assert_eq!(image.to_rgb(), [9, 8, 7, 255, 255, 255, 127, 127, 127]);
+        assert!(image.to_jpeg(90).is_ok());
+    }
 }

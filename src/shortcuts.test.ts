@@ -16,6 +16,7 @@ it("records modifiers, then the key's code, as Rust parses them", () => {
   expect(toShortcut(press("PrintScreen", { shiftKey: true }))).toBe("Shift+PrintScreen");
   expect(toShortcut(press("KeyX", { metaKey: true, shiftKey: true }))).toBe("Super+Shift+KeyX");
   expect(toShortcut(press("F9", { ctrlKey: true, shiftKey: true }))).toBe("Ctrl+Shift+F9");
+  expect(toShortcut(press("Space", { ctrlKey: true, altKey: true }))).toBe("Ctrl+Alt+Space");
 });
 
 it("refuses what can't be a system-wide shortcut", () => {
@@ -36,5 +37,8 @@ it("reads the way Windows writes shortcuts", () => {
   expect(shortcutLabel("Ctrl+PrintScreen")).toBe("Ctrl+Print Screen");
   expect(shortcutLabel("ctrl+alt+comma")).toBe("Ctrl+Alt+,");
   expect(shortcutLabel("Ctrl+Numpad5")).toBe("Ctrl+Num 5");
+  expect(shortcutLabel("Alt+NumpadAdd")).toBe("Alt+Num Add");
+  expect(shortcutLabel("Ctrl+Space")).toBe("Ctrl+Space");
+  expect(shortcutLabel("Control+F12")).toBe("Ctrl+F12");
   expect(shortcutLabel("")).toBe("Off");
 });

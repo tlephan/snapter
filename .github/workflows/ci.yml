@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v5
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -42,8 +42,11 @@ jobs:
   # The app is Windows code, so Ubuntu checks and builds it for Windows: with Rust's GNU target,
   # and MinGW-w64 as the linker and resource compiler. The app that people install is built with
   # MSVC, on Windows (build.yml).
-  rust:
-    name: Rust
+  #
+  # Lints, build and tests share no compiled code, so each is a job of its own and they run at the
+  # same time. All use the `ci` profile (src-tauri/Cargo.toml), which compiles much faster.
+  rust-lints:
+    name: Rust lints
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
@@ -60,7 +63,10 @@ jobs:
       - name: Install MinGW-w64
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-mingw-w64-x86-64
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      - name: Format
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
 
       # Not from GitHub itself, so it is pinned: a tag can be moved to other code.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -69,16 +75,42 @@ jobs:
           workspaces: src-tauri -> ../target
           # Pull requests start from the cache of main and don't keep one of their own.
           save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - name: Format
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+          # The dependencies are worth keeping, also when a check after them fails.
+          cache-on-failure: true
 
       # --locked: fails if Cargo.lock was left behind, for example by a version bump.
       - name: Clippy
-        run: cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --profile ci --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+  rust-build:
+    name: Rust build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_TARGET: x86_64-pc-windows-gnu
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --target "$CARGO_BUILD_TARGET" --no-self-update
+          rustup default stable
+
+      - name: Install MinGW-w64
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64
+
+      # As above.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> ../target
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       - name: Build
-        run: cargo build --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo build --locked --profile ci --manifest-path src-tauri/Cargo.toml
 
   # The tests call Windows itself (drawing, the registry, files in use), so they run there.
   rust-tests:
@@ -103,6 +135,7 @@ jobs:
         with:
           workspaces: src-tauri -> ../target
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       - name: Test
-        run: cargo test --locked --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml

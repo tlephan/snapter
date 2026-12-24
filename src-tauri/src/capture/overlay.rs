@@ -952,4 +952,155 @@ mod tests {
         assert_eq!(place(990, 100), Rect::new(850, 120, 120, 150));
         assert_eq!(place(990, 790), Rect::new(850, 620, 120, 150));
     }
+
+    /// An overlay on a window that is never shown. The window goes last.
+    fn overlay() -> (Overlay, Window) {
+        let shot = snapshot();
+        let selector = selector(&shot);
+        let canvas = Canvas::new(shot.clone(), HINT).unwrap();
+        let look = Look::of(&selector, shot.bounds, &canvas);
+        let window = Window::create(shot.bounds).unwrap();
+        let overlay = Overlay {
+            hwnd: window.0,
+            bounds: shot.bounds,
+            canvas,
+            selector,
+            look,
+            outcome: None,
+        };
+        (overlay, window)
+    }
+
+    impl Overlay {
+        /// A mouse message at this place on the screens.
+        fn mouse(&mut self, message: u32, x: i32, y: i32) {
+            let (x, y) = (x - self.bounds.x, y - self.bounds.y);
+            let at = LPARAM((y as isize) << 16 | (x as u16) as isize);
+            assert!(self.handle(message, WPARAM(0), at));
+        }
+
+        fn press_key(&mut self, key: u16) {
+            assert!(self.handle(WM_KEYDOWN, WPARAM(key.into()), LPARAM(0)));
+        }
+
+        /// What was picked, if the user is done.
+        fn picked(&self) -> Option<Option<Rect>> {
+            let outcome = self.outcome.as_ref()?;
+            Some(outcome.as_ref().map(|selection| selection.rect))
+        }
+    }
+
+    #[test]
+    fn a_click_a_drag_and_enter_pick_something() {
+        let (mut overlay, _window) = overlay();
+        overlay.mouse(WM_LBUTTONUP, 100, 300);
+        assert_eq!(overlay.picked(), None, "it was pressed before all this");
+        overlay.mouse(WM_LBUTTONDOWN, 100, 300);
+        assert_eq!(overlay.picked(), None);
+        overlay.mouse(WM_LBUTTONUP, 101, 300);
+        assert_eq!(overlay.picked(), Some(Some(Rect::new(0, 200, 300, 300))));
+
+        let (mut overlay, _window) = self::overlay();
+        overlay.mouse(WM_LBUTTONDOWN, -100, 0);
+        overlay.mouse(WM_MOUSEMOVE, 199, 99);
+        assert_eq!(overlay.look.target, Rect::new(0, 0, 300, 100), "it is lit");
+        overlay.mouse(WM_LBUTTONUP, 199, 99);
+        assert_eq!(overlay.picked(), Some(Some(Rect::new(-100, 0, 300, 100))));
+
+        let (mut overlay, _window) = self::overlay();
+        overlay.mouse(WM_MOUSEMOVE, 1000, 10);
+        overlay.press_key(b'A'.into());
+        assert_eq!(overlay.picked(), None);
+        overlay.press_key(VK_RETURN.0);
+        assert_eq!(overlay.picked(), Some(Some(Rect::new(800, 0, 800, 900))));
+        // It is decided: nothing that comes after changes it.
+        overlay.press_key(VK_ESCAPE.0);
+        assert_eq!(overlay.picked(), Some(Some(Rect::new(800, 0, 800, 900))));
+    }
+
+    #[test]
+    fn going_back_drops_the_drag_first_and_then_closes() {
+        type Back = fn(&mut Overlay);
+        let backs: [Back; 2] = [
+            |overlay| overlay.press_key(VK_ESCAPE.0),
+            |overlay| overlay.mouse(WM_RBUTTONUP, 500, 700),
+        ];
+        for back in backs {
+            let (mut overlay, _window) = overlay();
+            overlay.mouse(WM_LBUTTONDOWN, 100, 300);
+            overlay.mouse(WM_MOUSEMOVE, 500, 700);
+            assert!(overlay.selector.is_dragging());
+            back(&mut overlay);
+            assert!(!overlay.selector.is_dragging());
+            assert_eq!(overlay.picked(), None, "it is still there");
+            back(&mut overlay);
+            assert_eq!(overlay.picked(), Some(None));
+        }
+    }
+
+    /// It covers every screen, so it must never stay when something else needs them.
+    #[test]
+    fn it_closes_when_it_is_in_the_way() {
+        for (message, wparam) in [
+            (WM_ACTIVATE, WA_INACTIVE as usize),
+            // The upper half says that the window is minimized.
+            (WM_ACTIVATE, 0x1_0000 | WA_INACTIVE as usize),
+            (WM_DISPLAYCHANGE, 32),
+            (WM_CLOSE, 0),
+        ] {
+            let (mut overlay, _window) = overlay();
+            // Also in the middle of a drag.
+            overlay.mouse(WM_LBUTTONDOWN, 100, 300);
+            overlay.mouse(WM_MOUSEMOVE, 500, 700);
+            assert!(overlay.handle(message, WPARAM(wparam), LPARAM(0)));
+            assert_eq!(overlay.picked(), Some(None), "{message} {wparam}");
+        }
+        let (mut overlay, _window) = overlay();
+        // It got the keyboard, or is on a screen with other scaling.
+        assert!(!overlay.handle(WM_ACTIVATE, WPARAM(1), LPARAM(0)));
+        assert!(overlay.handle(WM_DPICHANGED, WPARAM(0), LPARAM(0)));
+        assert!(overlay.handle(WM_PAINT, WPARAM(0), LPARAM(0)));
+        assert_eq!(overlay.picked(), None);
+    }
+
+    #[test]
+    fn messages_reach_the_overlay_of_their_thread() {
+        let (overlay, window) = overlay();
+        // SAFETY: a window of this thread, and messages without pointers.
+        let send = |message| unsafe { window_proc(window.0, message, WPARAM(0), LPARAM(0)).0 };
+        let look = |f: fn(&mut Overlay) -> bool| {
+            OVERLAY.with(|cell| f(cell.borrow_mut().as_mut().unwrap()))
+        };
+        assert_eq!(send(WM_ERASEBKGND), 0, "there is none yet");
+
+        OVERLAY.set(Some(overlay));
+        assert_eq!(send(WM_ERASEBKGND), 1, "it draws all of itself");
+        OVERLAY.with(|cell| {
+            let _busy = cell.borrow_mut();
+            assert_eq!(send(WM_ERASEBKGND), 0, "it is in the middle of something");
+        });
+
+        look(|overlay| {
+            overlay.mouse(WM_LBUTTONDOWN, 100, 300);
+            overlay.mouse(WM_MOUSEMOVE, 500, 700);
+            overlay.selector.is_dragging()
+        });
+        send(WM_CAPTURECHANGED);
+        assert!(look(
+            |overlay| !overlay.selector.is_dragging() && overlay.outcome.is_none()
+        ));
+        send(WM_CAPTURECHANGED);
+        send(WM_CLOSE);
+        assert!(look(|overlay| overlay.picked() == Some(None)));
+        drop(window);
+        OVERLAY.take();
+    }
+
+    #[test]
+    fn places_left_of_the_window_are_negative() {
+        let (overlay, _window) = overlay();
+        // Two signed 16-bit numbers: -5 and -3.
+        let at = overlay.point_of(LPARAM(0xfffd_fffb));
+        assert_eq!(at, Point { x: -105, y: -3 });
+    }
 }

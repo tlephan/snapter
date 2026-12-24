@@ -259,11 +259,7 @@ fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selec
     let at_once = match mode {
         Mode::Area => None,
         Mode::Screen => Some(screen::screen_under_pointer()),
-        // The first time there is nothing to repeat, nor after its screen was unplugged.
-        Mode::Repeat => config
-            .last_area
-            .map(|r| r.intersect(&everything))
-            .filter(|r| !r.is_empty()),
+        Mode::Repeat => area_to_repeat(config.last_area, &everything),
     };
     let shot = Rc::new(Snapshot::take(
         at_once.unwrap_or(everything),
@@ -294,6 +290,13 @@ fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selec
     Ok(Some((selection, pixels)))
 }
 
+/// What is on a screen of the area captured last. The first time there is nothing to repeat, nor
+/// after its screen was unplugged.
+fn area_to_repeat(last: Option<Rect>, everything: &Rect) -> Option<Rect> {
+    last.map(|r| r.intersect(everything))
+        .filter(|r| !r.is_empty())
+}
+
 /// Adds an image to the library and keeps its pixels at hand, for the editor if it is going to
 /// `open` it. The files are written by [`store`] or [`store_quietly`].
 pub fn add(
@@ -321,20 +324,8 @@ fn store(app: &AppHandle, id: &str, pixels: &Pixels, copy: bool) {
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
     let started = Instant::now();
-    let mut copied = false;
-    let result = pixels.to_png().and_then(|png| {
-        // First: the user may be about to paste it. The capture is kept even if this fails.
-        let on_clipboard = if copy {
-            clipboard::copy_image(pixels, &png)
-        } else {
-            Ok(())
-        };
-        copied = copy && on_clipboard.is_ok();
-        state.library.write_image(id, &png)?;
-        state.newest.is_on_disk(id);
-        state.library.write_thumb(id, pixels)?;
-        on_clipboard
-    });
+    let copy = copy.then_some(|png: &[u8]| clipboard::copy_image(pixels, png));
+    let (copied, result) = store_files(&state, id, pixels, copy);
     if let Err(err) = &result {
         log::error!("storing the capture {id} failed: {err}");
     } else {
@@ -348,6 +339,29 @@ fn store(app: &AppHandle, id: &str, pixels: &Pixels, copy: bool) {
             error: result.err().map(|err| err.to_string()),
         },
     );
+}
+
+/// Copies a capture, if there is a `copy`, and writes its files. Returns whether it was copied, and
+/// the first problem there was.
+fn store_files(
+    state: &AppState,
+    id: &str,
+    pixels: &Pixels,
+    copy: Option<impl FnOnce(&[u8]) -> AppResult<()>>,
+) -> (bool, AppResult<()>) {
+    let mut copied = false;
+    let result = pixels.to_png().and_then(|png| {
+        // First: the user may be about to paste it. The capture is kept even if this fails.
+        let on_clipboard = match copy {
+            Some(copy) => copy(&png).inspect(|()| copied = true),
+            None => Ok(()),
+        };
+        state.library.write_image(id, &png)?;
+        state.newest.is_on_disk(id);
+        state.library.write_thumb(id, pixels)?;
+        on_clipboard
+    });
+    (copied, result)
 }
 
 /// Writes the files of an image the user opened or pasted.
@@ -395,6 +409,7 @@ fn reveal_if_late(app: &AppHandle, number: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testing::TestApp;
 
     #[test]
     fn a_new_request_takes_the_place_of_one_that_waits() {
@@ -423,5 +438,93 @@ mod tests {
         });
         assert!(started.elapsed() >= delay);
         assert_eq!(request.mode, Mode::Repeat);
+    }
+
+    #[test]
+    fn only_an_area_that_is_still_on_a_screen_is_repeated() {
+        let everything = Rect::new(-500, 0, 1500, 800);
+        assert_eq!(area_to_repeat(None, &everything), None, "the first time");
+        let area = Rect::new(-100, 10, 300, 200);
+        assert_eq!(area_to_repeat(Some(area), &everything), Some(area));
+        assert_eq!(
+            area_to_repeat(Some(Rect::new(900, 700, 300, 300)), &everything),
+            Some(Rect::new(900, 700, 100, 100))
+        );
+        let unplugged = Rect::new(1200, 10, 300, 200);
+        assert_eq!(area_to_repeat(Some(unplugged), &everything), None);
+    }
+
+    #[test]
+    fn there_is_one_capture_at_a_time() {
+        let busy = Busy::claim().expect("nothing is going on");
+        assert!(Busy::claim().is_none());
+        drop(busy);
+        assert!(Busy::claim().is_some());
+    }
+
+    #[test]
+    fn an_added_image_is_listed_once_it_is_written() {
+        let app = TestApp::new("add");
+        let pixels = Pixels::new(2, 1, vec![1, 2, 3, 255, 4, 5, 6, 255]).unwrap();
+        let (info, pixels) = add(&app, pixels, "Title", true, false).unwrap();
+        assert_eq!((info.width, info.height, info.canvas), (2, 1, true));
+        assert!(app.library.list(None, 9).unwrap().is_empty());
+        store_quietly(&app, &info.id, &pixels).unwrap();
+        assert_eq!(
+            app.library.list(None, 9).unwrap(),
+            std::slice::from_ref(&info)
+        );
+        assert_eq!(app.library.read_image(&info.id).unwrap(), *pixels);
+        assert!(app.library.read_thumb(&info.id).is_ok());
+        assert!(
+            app.writes.wait(Duration::ZERO),
+            "nothing is left to wait for"
+        );
+        assert!(store_quietly(&app, "20261224-153001-000", &pixels).is_err());
+        assert!(app.writes.wait(Duration::ZERO), "nor after a failure");
+    }
+
+    #[test]
+    fn a_capture_is_kept_even_if_it_cannot_be_copied() {
+        let app = TestApp::new("store");
+        let new = || {
+            let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
+            add(&app, pixels, "", false, false).unwrap()
+        };
+        let is_stored =
+            |id: &str| app.library.read_image(id).is_ok() && app.library.read_thumb(id).is_ok();
+
+        let (info, pixels) = new();
+        let (copied, result) = store_files(
+            &app,
+            &info.id,
+            &pixels,
+            Some(|png: &[u8]| {
+                assert_eq!(Pixels::from_png(png).unwrap(), *pixels);
+                assert!(!is_stored(&info.id), "copying comes first");
+                Ok(())
+            }),
+        );
+        assert!(copied && result.is_ok() && is_stored(&info.id));
+
+        let (info, pixels) = new();
+        let (copied, result) = store_files(
+            &app,
+            &info.id,
+            &pixels,
+            Some(|_: &[u8]| Err(AppError::Unavailable("The clipboard is busy.".into()))),
+        );
+        assert!(!copied && is_stored(&info.id));
+        assert_eq!(result.unwrap_err().to_string(), "The clipboard is busy.");
+
+        let (info, pixels) = new();
+        let nothing = None::<fn(&[u8]) -> AppResult<()>>;
+        let (copied, result) = store_files(&app, &info.id, &pixels, nothing);
+        assert!(!copied && result.is_ok() && is_stored(&info.id));
+
+        // It was copied, although it couldn't be written.
+        let copy = Some(|_: &[u8]| Ok(()));
+        let (copied, result) = store_files(&app, "20261224-153001-000", &pixels, copy);
+        assert!(copied && matches!(result, Err(AppError::NotFound)));
     }
 }
