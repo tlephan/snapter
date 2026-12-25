@@ -10,6 +10,7 @@
 //! - `pixels`       an image in memory: PNG, JPEG, clipboard bitmap, previews
 //! - `clipboard`    puts an image or a recording on the clipboard
 //! - `library`      the captures on disk, one folder each
+//! - `recycle`      moves a capture to the Recycle Bin, or leaves it
 //! - `save_dialog`  the Windows "Save as" dialog
 //! - `config`       `config.json` settings, written atomically
 //! - `logs`         daily log files, kept for 14 days
@@ -36,6 +37,7 @@ mod paint;
 mod paths;
 mod pixels;
 mod record;
+mod recycle;
 mod save_dialog;
 mod shortcuts;
 #[cfg(test)]

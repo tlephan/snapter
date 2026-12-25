@@ -46,6 +46,8 @@ png = "0.18"
 jpeg-encoder = { version = "0.7", features = ["simd"] }
 
 [target.'cfg(windows)'.dependencies]
+# Part of `windows`, and named by the code that its `implement` macro writes.
+windows-core = "0.62"
 # The same version Tauri uses, so it is built once.
 windows = { version = "0.62", features = [
   "Win32_Foundation",

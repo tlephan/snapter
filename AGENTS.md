@@ -63,7 +63,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, return or start a recording, or capture anything the user didn't pick. The app checks the setting for every request.
 - **`snapter-cli --help` is the interface.** Agents learn from it what they can do, so keep it complete, in plain ASCII, and the exit codes stable.
 - **Ids from the page are checked** (`library::is_id`) before they become a path. The page never sends a file path.
-- **Deleting goes to the Recycle Bin.**
+- **Deleting goes to the Recycle Bin,** or fails (`recycle.rs`). Never delete a capture for good.
 - **Logs** never contain window titles, captured text or images.
 
 ## Code conventions

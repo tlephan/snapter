@@ -19,7 +19,7 @@
 
 use std::fs;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use chrono::{DateTime, Local};
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 use crate::paths::write_atomic;
 use crate::pixels::Pixels;
+use crate::recycle::recycle;
 
 const IMAGE: &str = "image.png";
 const INFO: &str = "info.json";
@@ -279,7 +280,7 @@ impl Library {
         Ok(captures.filter(is_wanted).take(limit).collect())
     }
 
-    /// Moves a capture to the Recycle Bin.
+    /// Moves a capture to the Recycle Bin. It stays if Windows would delete it for good.
     pub fn delete(&self, id: &str) -> AppResult<()> {
         recycle(&self.folder(id)?)
     }
@@ -322,37 +323,6 @@ fn is_picture(name: &str) -> bool {
     name.strip_prefix("picture-")
         .and_then(|rest| rest.strip_suffix(".png"))
         .is_some_and(|n| (1..=3).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-fn recycle(folder: &Path) -> AppResult<()> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows::core::PCWSTR;
-    use windows::Win32::UI::Shell::{
-        SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE,
-        SHFILEOPSTRUCTW,
-    };
-
-    // A list of paths, each ending with a zero, and one more zero at the end. Only full paths
-    // go to the Recycle Bin.
-    let path: Vec<u16> = std::path::absolute(folder)?
-        .as_os_str()
-        .encode_wide()
-        .chain([0, 0])
-        .collect();
-    let mut operation = SHFILEOPSTRUCTW {
-        wFunc: FO_DELETE,
-        pFrom: PCWSTR(path.as_ptr()),
-        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
-        ..Default::default()
-    };
-    // SAFETY: `path` outlives the call and ends as described.
-    let result = unsafe { SHFileOperationW(&mut operation) };
-    if result != 0 || operation.fAnyOperationsAborted.as_bool() {
-        return Err(AppError::Unavailable(format!(
-            "The capture could not be moved to the Recycle Bin (code {result})."
-        )));
-    }
-    Ok(())
 }
 
 #[cfg(test)]

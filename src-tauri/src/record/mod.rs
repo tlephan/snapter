@@ -142,7 +142,11 @@ fn run(app: &AppHandle, hide_window: bool) -> AppResult<()> {
         Ok(Some((finished, true))) => {
             show_again();
             log::info!("the recording {} was discarded", finished.info.id);
-            app.state::<AppState>().library.delete(&finished.info.id)
+            let result = app.state::<AppState>().library.delete(&finished.info.id);
+            if let Err(err) = result {
+                show_kept(app, finished.info, &err);
+            }
+            Ok(())
         }
         Ok(None) => {
             show_again();
@@ -230,6 +234,28 @@ fn record_to_library(
         info.id
     );
     Ok(Some(Finished { info, problem }))
+}
+
+/// Lists a recording that was to be discarded and is still there, and says why.
+fn show_kept(app: &AppHandle, info: CaptureInfo, err: &AppError) {
+    log::warn!("could not discard {}: {err}", info.id);
+    let id = info.id.clone();
+    let _ = app.emit(
+        capture::EVENT_CAPTURED,
+        Captured {
+            capture: info,
+            open: false,
+        },
+    );
+    let _ = app.emit(
+        capture::EVENT_STORED,
+        Stored {
+            id,
+            copied: false,
+            error: Some(err.to_string()),
+        },
+    );
+    reveal_main_window(app);
 }
 
 /// Shows a new recording to the user, and copies it, as the settings say.

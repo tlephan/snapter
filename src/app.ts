@@ -242,6 +242,7 @@ export class App {
   private async deleteCapture(id: string): Promise<void> {
     const capture = this.strip.info(id);
     if (id === this.openId) this.editor.endTyping();
+    const unsaved = this.saver.peek(id);
     this.saver.forget(id);
     // Off the window right away: Windows takes most of a second to fill the Recycle Bin.
     this.forget(id);
@@ -252,6 +253,7 @@ export class App {
     } catch (err) {
       if (errorText(err) === GONE) return;
       if (capture) this.strip.add(capture, true);
+      if (unsaved) this.saver.change(id, unsaved);
       this.showState();
       toast(errorText(err), { kind: "error" });
     }

@@ -52,6 +52,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `pixels.rs` | An RGBA image: PNG and JPEG encoding, the clipboard bitmap (`CF_DIB`) and previews. |
 | `clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). |
 | `library.rs` | The captures on disk, one folder each. Ids come from the page, so anything that isn't exactly an id is refused. |
+| `recycle.rs` | Moves a folder to the Recycle Bin. Windows asks it before it deletes something, and it refuses what would be deleted for good. |
 | `save_dialog.rs` | The Windows *Save as* dialog, and file names made from window titles. |
 | `commands.rs` | The IPC surface. Thin; anything that encodes, reads or writes runs on a blocking thread. |
 | `config.rs` | `config.json`: settings, tool styles, window placement, last area. Tolerant of unknown and missing keys; written atomically. |
@@ -163,7 +164,7 @@ On the first start `choose_free` takes the first default that can be registered.
 └── logs\snapter-YYYY-MM-DD.log
 ```
 
-There is no database: the folders are the list, and their names sort by time. A folder without `image.png` (the app was stopped while writing it) isn't listed. Deleting moves the folder to the Recycle Bin.
+There is no database: the folders are the list, and their names sort by time. A folder without `image.png` (the app was stopped while writing it) isn't listed. Deleting moves the folder to the Recycle Bin, or fails where there is none: Windows would delete it for good without a word.
 
 ## Security model
 
@@ -180,7 +181,7 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 - **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders.
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
-- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin, and `snapter-cli` with the app running and not running.
+- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running.
 
 GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. Those are three jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag, and runs the jobs of `ci.yml` beside it. Every push to `main` keeps the compiled dependencies of those jobs for the next runs; those of the installer are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
@@ -191,4 +192,4 @@ GitHub runs both kinds of tests, the lints and the format check for every pull r
 - **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
 - **A command-line option:** `cli.rs` (parser, help and tests) and the README.
 - **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.
-- **Another OS:** `capture/`, `record/`, `paint.rs`, `clipboard.rs`, `save_dialog.rs` and `library.rs` → `recycle` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.
+- **Another OS:** `capture/`, `record/`, `paint.rs`, `clipboard.rs`, `save_dialog.rs` and `recycle.rs` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.

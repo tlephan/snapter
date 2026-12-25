@@ -299,6 +299,18 @@ describe("captures", () => {
     expect(shots()).toEqual(["c3", "c2", "c1"]);
     expect(toasts()).toEqual(["in use"]);
   });
+
+  it("come back with the last edits", async () => {
+    await start();
+    await key({ key: "r" });
+    await drag(100, 100, 150, 150);
+    fail("delete_capture", "no Recycle Bin");
+    document.querySelector<HTMLElement>('[data-id="c3"] .shot-delete')!.click();
+    await settle();
+    expect(called("save_edits")).toHaveLength(0);
+    await pause();
+    expect(called("save_edits").map((c) => (c.args as { id: string }).id)).toEqual(["c3"]);
+  });
 });
 
 describe("edits", () => {

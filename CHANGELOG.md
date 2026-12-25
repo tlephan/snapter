@@ -4,6 +4,7 @@
 
 - **A recording no longer breaks off when the mouse is to the right of the recorded area.** With the pointer in the video, it failed and couldn't be played.
 - **A computer that sleeps during a recording no longer ends it.** The time asleep is left out.
+- **Deleting never skips the Recycle Bin.** Where there is none, such as on a network drive, Windows deleted a capture for good. Now it stays, and Snapter says why.
 - Captures and settings from versions before 0.6.0 no longer move over by themselves. If you still use one of those, install 0.8.0 first and start it once.
 
 ## 0.8.0 - 2026-12-25
