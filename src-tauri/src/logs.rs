@@ -14,8 +14,6 @@ use std::time::{Duration, SystemTime};
 use chrono::{Local, NaiveDate};
 
 const FILE_PREFIX: &str = "snapter";
-/// [`FILE_PREFIX`] when the app was called Snaparrow and, before that, Shotboard.
-const LEGACY_FILE_PREFIXES: [&str; 2] = ["snaparrow", "shotboard"];
 const FILE_EXT: &str = ".log";
 const DATE_FORMAT: &str = "%Y-%m-%d";
 /// Days of logs to keep, today included.
@@ -31,9 +29,8 @@ pub fn daily_file(dir: &Path) -> fern::DateBased {
 }
 
 /// Deletes log files older than [`RETENTION_DAYS`] days. Daily files are dated by name;
-/// anything else named `snapter*.log` by when it was last written. Logs from when the app had
-/// another name (`snaparrow*.log`, `shotboard*.log`) age out the same way. Returns how many files
-/// were deleted.
+/// anything else named `snapter*.log` by when it was last written. Returns how many files were
+/// deleted.
 pub fn prune(dir: &Path, today: NaiveDate, now: SystemTime) -> io::Result<usize> {
     let oldest_kept = today - chrono::Days::new(u64::from(RETENTION_DAYS - 1));
     let max_age = Duration::from_secs(u64::from(RETENTION_DAYS) * 24 * 60 * 60);
@@ -43,9 +40,8 @@ pub fn prune(dir: &Path, today: NaiveDate, now: SystemTime) -> io::Result<usize>
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        let Some(stem) = std::iter::once(FILE_PREFIX)
-            .chain(LEGACY_FILE_PREFIXES)
-            .find_map(|prefix| name.strip_prefix(prefix))
+        let Some(stem) = name
+            .strip_prefix(FILE_PREFIX)
             .and_then(|s| s.strip_suffix(FILE_EXT))
         else {
             continue;
@@ -101,24 +97,16 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let today = NaiveDate::from_ymd_opt(2026, 11, 8).unwrap();
         let last = u64::from(RETENTION_DAYS - 1);
-        let dated = |prefix: &str, back: u64| {
+        let day = |back: u64| {
             (today - chrono::Days::new(back))
-                .format(&format!("{prefix}-%Y-%m-%d.log"))
+                .format("snapter-%Y-%m-%d.log")
                 .to_string()
         };
-        let day = |back: u64| dated("snapter", back);
-        // Written when the app was called Snaparrow, and Shotboard.
-        let old_day = |back: u64| dated("snaparrow", back);
-        let oldest_day = |back: u64| dated("shotboard", back);
         let names = [
             day(0),
             day(last),     // oldest day kept
             day(last + 1), // first day dropped
             day(400),
-            old_day(1),                       // kept, like any recent log
-            old_day(last + 1),                // dropped, like any old log
-            oldest_day(last),                 // kept
-            oldest_day(last + 1),             // dropped
             "snapter-garbage.log".to_owned(), // unparseable date: judged by age
             "notes.txt".to_owned(),           // not a log: never touched
         ];
@@ -127,7 +115,7 @@ mod tests {
         }
 
         let now = SystemTime::now();
-        assert_eq!(prune(&dir, today, now).unwrap(), 4);
+        assert_eq!(prune(&dir, today, now).unwrap(), 2);
         let mut left: Vec<String> = fs::read_dir(&dir)
             .unwrap()
             .map(|e| e.unwrap().file_name().into_string().unwrap())
@@ -136,8 +124,6 @@ mod tests {
         let mut expected = vec![
             day(0),
             day(last),
-            old_day(1),
-            oldest_day(last),
             "notes.txt".to_owned(),
             "snapter-garbage.log".to_owned(),
         ];

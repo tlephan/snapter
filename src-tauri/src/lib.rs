@@ -55,7 +55,7 @@ use tauri::{AppHandle, Emitter, Manager, RunEvent, Url, WindowEvent};
 use crate::config::ConfigStore;
 use crate::error::AppResult;
 use crate::library::Library;
-use crate::paths::{AppPaths, LegacyMove};
+use crate::paths::AppPaths;
 use crate::pixels::Pixels;
 
 pub const MAIN_WINDOW: &str = "main";
@@ -280,8 +280,6 @@ fn obey(app: &AppHandle, command: cli::Command) {
 }
 
 fn run_app(command: cli::Command) {
-    // Before anything opens a file in the data folder.
-    let legacy = paths::move_legacy_root();
     let paths = match AppPaths::resolve() {
         Ok(paths) => paths,
         Err(err) => {
@@ -321,7 +319,7 @@ fn run_app(command: cli::Command) {
                 });
             });
         })
-        .setup(move |app| setup(app, paths, legacy, command))
+        .setup(move |app| setup(app, paths, command))
         .on_window_event(on_window_event)
         .invoke_handler(tauri::generate_handler![
             commands::bootstrap,
@@ -368,7 +366,6 @@ fn run_app(command: cli::Command) {
 fn setup(
     app: &mut tauri::App,
     paths: AppPaths,
-    legacy: LegacyMove,
     command: cli::Command,
 ) -> Result<(), Box<dyn std::error::Error>> {
     log::info!(
@@ -376,34 +373,12 @@ fn setup(
         app.package_info().version,
         paths.root.display()
     );
-    match &legacy {
-        LegacyMove::NotNeeded => {}
-        LegacyMove::Moved { from, to } => log::info!(
-            "moved the data folder of an earlier version from {} to {}",
-            from.display(),
-            to.display()
-        ),
-        LegacyMove::Failed { from, to, error } => log::warn!(
-            "cannot move the data folder of an earlier version from {} to {} yet ({error}); \
-             using it where it is",
-            from.display(),
-            to.display()
-        ),
-    }
     let start_hidden = command != cli::Command::Open { minimized: false };
     let config = ConfigStore::load(paths.config.clone());
 
     // The registry is the source of truth for "launch at startup".
     {
         use tauri_plugin_autostart::ManagerExt;
-        // Except when the app was renamed: Windows knows it by its old name then, and only the
-        // settings that came along say what the user chose.
-        if !matches!(legacy, LegacyMove::NotNeeded) && config.snapshot().settings.launch_at_startup
-        {
-            if let Err(err) = app.autolaunch().enable() {
-                log::warn!("cannot turn on launch-at-startup again: {err}");
-            }
-        }
         match app.autolaunch().is_enabled() {
             Ok(enabled) => config.update(|c| c.settings.launch_at_startup = enabled),
             Err(err) => log::warn!("cannot read launch-at-startup state: {err}"),

@@ -428,10 +428,7 @@ fn write_picture(id: &str, png: &[u8], out: Option<&Path>, temp: &Path) -> io::R
             }
             let folder = temp.join("snapter");
             fs::create_dir_all(&folder)?;
-            // Also what the program handed out when it was called snaparrow-cli.
-            for folder in [&folder, &folder.with_file_name("snaparrow")] {
-                delete_old_pictures(folder, SystemTime::now());
-            }
+            delete_old_pictures(&folder, SystemTime::now());
             folder.join(format!("{id}.png"))
         }
     };
@@ -926,21 +923,17 @@ mod tests {
     #[test]
     fn pictures_go_to_the_temporary_folder_and_replace_old_ones() {
         let temp = scratch("temp");
-        let old = |folder: &str| {
-            let file = temp.join(folder).join("20261201-120000-000.png");
-            fs::create_dir_all(temp.join(folder)).unwrap();
-            fs::write(&file, b"old").unwrap();
-            let time = SystemTime::now() - 2 * KEEP_PICTURES;
-            let opened = fs::File::options().write(true).open(&file).unwrap();
-            opened.set_modified(time).unwrap();
-            file
-        };
-        // The second folder is from when the program was called snaparrow-cli.
-        let before = [old("snapter"), old("snaparrow")];
+        let old = temp.join("snapter").join("20261201-120000-000.png");
+        fs::create_dir_all(temp.join("snapter")).unwrap();
+        fs::write(&old, b"old").unwrap();
+        let opened = fs::File::options().write(true).open(&old).unwrap();
+        opened
+            .set_modified(SystemTime::now() - 2 * KEEP_PICTURES)
+            .unwrap();
         let path = write_picture(ID, b"PNG", None, &temp).unwrap();
         assert_eq!(path, temp.join("snapter").join(format!("{ID}.png")));
         assert_eq!(fs::read(&path).unwrap(), b"PNG");
-        assert!(before.iter().all(|file| !file.exists()));
+        assert!(!old.exists());
 
         for id in ["..", "..\\..\\evil", ""] {
             let err = write_picture(id, b"PNG", None, &temp).unwrap_err();

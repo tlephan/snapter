@@ -49,8 +49,6 @@ Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipbo
 
 Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no admin rights are needed, to `%LOCALAPPDATA%\Snapter\`. Snapter needs Windows 10 or 11 (x64). To update, install the new version over the old one; your captures stay where they are.
 
-**Coming from Snaparrow or Shotboard?** Those are earlier names of this app. Quit it from its tray icon before you start Snapter for the first time: your captures and settings then move over by themselves. Snapter installs beside the old app, so uninstall that one afterwards. If your scripts or agents use `snaparrow` or `snaparrow-cli`, change that to `snapter` and `snapter-cli`.
-
 ## Shortcuts from any app
 
 | | Default |

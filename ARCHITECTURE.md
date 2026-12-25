@@ -61,7 +61,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `agent/program.rs` | `snapter-cli` itself (`src/bin/snapter-cli.rs`): arguments, help, exit codes, starting the app, and writing the PNG file. |
 | `agent/mod.rs`, `agent/pipe.rs` | The messages between the two, and the named pipe they go through. |
 | `agent/user_path.rs` | Puts the program's folder on the user's PATH, and takes it off again. |
-| `cli.rs`, `paths.rs`, `logs.rs`, `window_state.rs`, `error.rs` | Arguments; the data folder (and moving one from an earlier name into place) and atomic writes; one log per day, kept for 14 days; window placement and theme; `AppError`. |
+| `cli.rs`, `paths.rs`, `logs.rs`, `window_state.rs`, `error.rs` | Arguments; the data folder and atomic writes; one log per day, kept for 14 days; window placement and theme; `AppError`. |
 
 ## Frontend modules (`src`)
 
@@ -162,8 +162,6 @@ On the first start `choose_free` takes the first default that can be registered.
 │   └── thumb.png    at most 360 × 240
 └── logs\snapter-YYYY-MM-DD.log
 ```
-
-The app was called Shotboard in 0.1.0 and Snaparrow after that, and kept the same files in `.shotboard` and `.snaparrow`. At startup, `paths::move_legacy_root` renames that folder if there is no `.snapter` yet. If both are there, it takes Snaparrow's, which is newer. Windows refuses while the old app has its log open there, which is what we want: the app then uses the old folder where it is, and a later start moves it. Windows starts programs by their name, so *Start with Windows* is turned on again for the new one if the settings say so.
 
 There is no database: the folders are the list, and their names sort by time. A folder without `image.png` (the app was stopped while writing it) isn't listed. Deleting moves the folder to the Recycle Bin.
 

@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on this repository.
 
-Snapter (called Shotboard in 0.1.0, then Snaparrow) is a 100% local screenshot app with a simple editor and video recording, for Windows. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
+Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
 
 ## Commands
 
@@ -39,7 +39,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 
 ## Safety rules for local testing
 
-- **Never touch the user's real captures.** Set `SNAPTER_HOME` to a scratch folder when you launch the app. Without it, the app uses `%USERPROFILE%\.snapter`, and if there is only a `.snaparrow` or `.shotboard` from before, it moves that real folder there. To test the move itself, set `USERPROFILE` to a scratch folder too.
+- **Never touch the user's real captures.** Set `SNAPTER_HOME` to a scratch folder when you launch the app. Without it, the app uses `%USERPROFILE%\.snapter`.
 - **A running test instance takes over Print Screen and the clipboard.** Turn off its shortcuts and *Copy it to the clipboard* in its scratch `config.json`, unless they are what you test. Then restore what was on the clipboard.
 - **Only one instance runs per app identifier,** whatever its `SNAPTER_HOME`: with the user's Snapter running, a test instance hands over to it and ends. Build one with its own identifier: `npx tauri build --debug --no-bundle --config '{"identifier":"com.tlephan.snapter.test"}'`. Set the same `SNAPTER_HOME` for `snapter-cli`, or it asks the user's own app.
 - **Captures show whatever is on the screen.** Test on a window of your own, and don't keep or share pictures of the user's desktop.
@@ -62,7 +62,6 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - **Media Foundation is loaded at runtime** (`record/media.rs`). Don't link to `mfplat.dll` or `mfreadwrite.dll`: an N edition of Windows has neither, and the app wouldn't start.
 - **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, return or start a recording, or capture anything the user didn't pick. The app checks the setting for every request.
 - **`snapter-cli --help` is the interface.** Agents learn from it what they can do, so keep it complete, in plain ASCII, and the exit codes stable.
-- **Data from the earlier names comes along.** `paths::move_legacy_root` renames `.snaparrow` (or else `.shotboard`) to `.snapter` at startup, before anything opens a file there; until it can, the app uses the old folder. *Start with Windows* is turned on again if it was on. `SNAPARROW_HOME` and `SHOTBOARD_HOME` still work, and old `snaparrow*.log` and `shotboard*.log` files age out. Keep all of it.
 - **Ids from the page are checked** (`library::is_id`) before they become a path. The page never sends a file path.
 - **Deleting goes to the Recycle Bin.**
 - **Logs** never contain window titles, captured text or images.
