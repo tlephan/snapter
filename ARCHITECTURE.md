@@ -8,7 +8,7 @@ Snapter is a screenshot app for Windows with a simple editor, which also records
 | --- | --- |
 | **Fast from the key press** | Capturing and picking are plain Win32 and GDI in Rust; no page is involved until there is something to edit. The app stays in the tray with its window loaded, so the editor only has to draw. Pixels reach it from memory, before any file is written. |
 | **Simple** | One key for areas, windows and screens. One window, one row of tools, one panel. |
-| **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. |
+| **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. What gets deleted, by the user or because it is old, goes to the Recycle Bin. |
 | **100% local and private** | No network code, a strict CSP, and all data in one folder under the user profile. AI agents get nothing until the user allows it, and then only finished pictures. |
 
 ## Overview
@@ -121,6 +121,12 @@ The document is a list of items in the image's own pixels, plus a crop. Items ar
 
 A canvas is a capture whose `image.png` is white, marked `canvas` in `info.json`; everything else works on it as usual. Pasting or dropping a picture while one is open calls `add_picture`, which keeps it as `picture-<n>.png` in the capture's folder, and adds a `picture` item with that name to the document. The pixels aren't in `edits.json`, which is written with every change. `app.ts` loads the files when the canvas is opened and hands them to the editor and `render.ts` together with the image (`Images`).
 
+### Deleting old captures
+
+Unless the user turned it off (`autoDelete`), captures taken more than 60 days ago (`MAX_AGE_DAYS` in `library.rs`) go to the Recycle Bin. `deleteOld` in `app.ts` looks for them after the start and every hour. Rust only says which ones are old enough (`old_captures`), because the page knows what is in use: the open capture and the one that is loading stay, and so does one with edits that aren't saved. While something is copied or saved, nothing is deleted.
+
+They go one at a time, oldest first, the same way as when the user deletes one (`recycle` in `app.ts`), and the setting is checked before each. If one can't be deleted, it comes back, the rest waits for the next hour, and that one isn't tried again until the next start: without a Recycle Bin, it would be the same for all of them. Turning the setting on deletes nothing right away, so a click by mistake can be undone. If `config.json` can't be read, the setting is off, unlike the other defaults: the user may have turned it off.
+
 ### Answering an AI agent
 
 1. `snapter-cli` connects to the pipe. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
@@ -179,7 +185,7 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders.
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
 - **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running.
 

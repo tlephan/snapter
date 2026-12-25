@@ -24,6 +24,7 @@ const settings: Settings = {
   capturesPosition: "bottom",
   closeToTray: true,
   launchAtStartup: false,
+  autoDelete: true,
   agentAccess: false,
 };
 const fine: ShortcutProblems = { unavailableShortcuts: [], printScreenTaken: false };
@@ -108,6 +109,15 @@ describe("the dialog", () => {
     expect(save.mock.calls[1]![0]).toMatchObject({ theme: "dark" });
     expect(save.mock.calls[2]![0]).toMatchObject({ captureShortcut: "" });
     expect(applied).toHaveBeenCalledTimes(3);
+  });
+
+  it("lets old captures be kept", async () => {
+    make();
+    expect(toggle("autoDelete").checked).toBe(true);
+    toggle("autoDelete").click();
+    await settle();
+    expect(save.mock.calls[0]![0]).toMatchObject({ autoDelete: false });
+    expect(toggle("autoDelete").checked).toBe(false);
   });
 
   it("puts the captures elsewhere, and shows them there", async () => {

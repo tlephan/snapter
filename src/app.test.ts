@@ -40,6 +40,7 @@ const settings: Settings = {
   capturesPosition: "bottom",
   closeToTray: true,
   launchAtStartup: false,
+  autoDelete: true,
   agentAccess: false,
 };
 const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => ({
@@ -130,6 +131,7 @@ beforeEach(() => {
   on("load_edits", ({ id }) => edits[id as string] ?? null);
   on("load_picture", () => new ArrayBuffer(4));
   on("list_captures", () => []);
+  on("old_captures", () => []);
 });
 afterEach(() => {
   vi.clearAllTimers();
@@ -310,6 +312,135 @@ describe("captures", () => {
     expect(called("save_edits")).toHaveLength(0);
     await pause();
     expect(called("save_edits").map((c) => (c.args as { id: string }).id)).toEqual(["c3"]);
+  });
+});
+
+describe("old captures", () => {
+  const HOUR = 60 * 60 * 1000;
+  const deleted = () => called("delete_capture").map((c) => (c.args as { id: string }).id);
+  const open = (id: string) => document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-open`)!.click();
+  const setAutoDelete = async (autoDelete: boolean) => {
+    on("save_settings", ({ settings: wanted }) => ({ settings: wanted, unavailableShortcuts: [], printScreenTaken: false }));
+    const input = document.querySelector<HTMLInputElement>('[data-setting="autoDelete"]')!;
+    if (input.checked !== autoDelete) input.click();
+    await settle();
+  };
+  /** Has each deletion wait. Returns what lets the next one go on. */
+  const holdDeletions = () => {
+    const waiting: (() => void)[] = [];
+    on("delete_capture", () => new Promise<void>((resolve) => waiting.push(resolve)));
+    return async () => {
+      waiting.shift()!();
+      await settle();
+    };
+  };
+
+  it("go to the Recycle Bin at the start, also those that aren't loaded yet, and every hour", async () => {
+    on("old_captures", () => ["c0", "c1"]);
+    await start();
+    expect(deleted()).toEqual(["c0", "c1"]);
+    expect([shots(), current()]).toEqual([["c3", "c2"], "c3"]);
+    expect(byId("status").textContent).toBe("Moved 2 old captures to the Recycle Bin");
+    expect(toasts()).toEqual([]);
+
+    on("old_captures", () => ["c2"]);
+    await pause(HOUR - 1000);
+    expect(deleted()).toHaveLength(2);
+    await pause(1000);
+    expect(deleted()).toEqual(["c0", "c1", "c2"]);
+    expect(byId("status").textContent).toBe("Moved 1 old capture to the Recycle Bin");
+  });
+
+  it("stay when the user wants to keep them", async () => {
+    on("old_captures", () => ["c1", "c2"]);
+    await start({ settings: { autoDelete: false } });
+    await pause(HOUR);
+    expect(called("old_captures")).toHaveLength(0);
+    // Turned on by mistake, it can be turned off again.
+    await setAutoDelete(true);
+    expect(deleted()).toEqual([]);
+    const goOn = holdDeletions();
+    await pause(HOUR);
+    expect(deleted()).toEqual(["c1"]);
+    await setAutoDelete(false);
+    await goOn();
+    expect([deleted(), shots()]).toEqual([["c1"], ["c3", "c2"]]);
+  });
+
+  it("stay while they are open or about to be", async () => {
+    on("old_captures", () => ["c1", "c2", "c3"]);
+    const goOn = holdDeletions();
+    await start();
+    expect(deleted()).toEqual(["c1"]);
+    let load = (_: ArrayBuffer) => {};
+    on("load_image", () => new Promise<ArrayBuffer>((resolve) => (load = resolve)));
+    open("c2");
+    await settle();
+    await goOn();
+    expect([deleted(), current()], "c2 is loading, and c3 is still open").toEqual([["c1"], "c3"]);
+    load(imageBytes(400, 200));
+    await settle();
+    expect(current()).toBe("c2");
+    on("old_captures", () => ["c2", "c3"]);
+    await pause(HOUR);
+    await goOn();
+    expect([deleted(), shots()]).toEqual([["c1", "c3"], ["c2"]]);
+  });
+
+  it("stay while something drawn on them isn't saved, or a file is being made", async () => {
+    await start();
+    fail("save_edits");
+    await key({ key: "r" });
+    await drag(100, 100, 150, 150);
+    open("c2");
+    await settle();
+    on("old_captures", () => ["c3"]);
+    await pause(HOUR);
+    expect([current(), deleted()]).toEqual(["c2", []]);
+
+    on("save_edits", () => undefined);
+    await pause(5000);
+    let copied = () => {};
+    on("copy_image", () => new Promise<void>((resolve) => (copied = resolve)));
+    await click("btn-copy");
+    await pause(HOUR);
+    expect(deleted()).toEqual([]);
+    copied();
+    await pause(HOUR);
+    expect(deleted()).toEqual(["c3"]);
+  });
+
+  it("come back when Windows can't delete them, and don't hold up the others", async () => {
+    on("old_captures", () => ["c1", "c2"]);
+    fail("delete_capture", "no Recycle Bin");
+    await start();
+    expect([deleted(), shots(), toasts()]).toEqual([["c1"], ["c3", "c2", "c1"], []]);
+    expect(called("log_frontend")[0]!.args).toEqual({ level: "warn", message: "couldn't delete old captures: no Recycle Bin" });
+    on("delete_capture", () => undefined);
+    await pause(HOUR);
+    expect([deleted(), shots()]).toEqual([["c1", "c2"], ["c3", "c1"]]);
+  });
+
+  it("don't come back by scrolling while they are deleted", async () => {
+    on("old_captures", () => ["c1"]);
+    captures = [capture("c3"), capture("c2"), capture("c1"), ...Array.from({ length: 57 }, (_, i) => capture(`b${99 - i}`))];
+    Object.defineProperty(byId("shots"), "clientWidth", { get: () => 500 });
+    on("list_captures", () => [capture("c1")]);
+    const goOn = holdDeletions();
+    await start();
+    expect(shots()).toContain("c1");
+    on("list_captures", () => []);
+    await goOn();
+    expect(shots()).not.toContain("c1");
+    expect(shots()).toHaveLength(59);
+  });
+
+  it("are looked for again after that failed", async () => {
+    fail("old_captures", "no folder");
+    await start();
+    on("old_captures", () => ["c1"]);
+    await pause(HOUR);
+    expect(deleted()).toEqual(["c1"]);
   });
 });
 

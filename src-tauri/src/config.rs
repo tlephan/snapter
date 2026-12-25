@@ -46,6 +46,8 @@ pub struct Settings {
     pub captures_position: String,
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
+    /// Move captures to the Recycle Bin once they are old (`library::MAX_AGE_DAYS`).
+    pub auto_delete: bool,
     /// Give captures to AI agents that ask through `snapter-cli`. Off until the user wants it:
     /// what an agent gets usually goes to the company behind it.
     pub agent_access: bool,
@@ -72,6 +74,7 @@ impl Default for Settings {
             // The shortcuts work only while the app runs.
             close_to_tray: true,
             launch_at_startup: false,
+            auto_delete: true,
             agent_access: false,
         }
     }
@@ -122,6 +125,16 @@ pub struct Config {
     pub save_folder: Option<PathBuf>,
 }
 
+impl Config {
+    /// The defaults, but nothing is deleted by itself: the user may have turned that off, and the
+    /// file that says so can't be read.
+    fn in_place_of_unreadable() -> Self {
+        let mut config = Self::default();
+        config.settings.auto_delete = false;
+        config
+    }
+}
+
 pub struct ConfigStore {
     path: PathBuf,
     inner: Mutex<Config>,
@@ -139,7 +152,7 @@ impl ConfigStore {
                 Err(err) => {
                     log::warn!("config.json is invalid ({err}); using defaults, original kept as config.json.bad");
                     let _ = fs::copy(&path, path.with_extension("json.bad"));
-                    Config::default()
+                    Config::in_place_of_unreadable()
                 }
             },
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
@@ -148,7 +161,7 @@ impl ConfigStore {
             }
             Err(err) => {
                 log::warn!("cannot read config.json ({err}); using defaults");
-                Config::default()
+                Config::in_place_of_unreadable()
             }
         };
         config.version = CONFIG_VERSION;
@@ -209,6 +222,7 @@ mod tests {
         assert_eq!(c.settings.theme, "dark");
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
+        assert!(c.settings.auto_delete, "the same");
         assert_eq!(c.settings.captures_position, "left");
         assert!(!c.settings.agent_access, "the user has to turn it on");
         assert!(!c.settings.record_microphone, "and this, too");
@@ -259,6 +273,7 @@ mod tests {
         let path = dir.join("config.json");
         let store = ConfigStore::load(path.clone());
         assert!(store.is_new && !path.exists(), "loading writes nothing");
+        assert!(store.snapshot().settings.auto_delete);
 
         store.update(|c| c.last_area = Some(Rect::new(-5, 6, 7, 8)));
         store.save().unwrap();
@@ -281,6 +296,10 @@ mod tests {
         let store = ConfigStore::load(path.clone());
         assert!(!store.is_new, "not a first start");
         assert!(dir.join("config.json.bad").exists());
+        assert!(
+            !store.snapshot().settings.auto_delete,
+            "it may have been turned off"
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -315,7 +334,11 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         let store = ConfigStore::load(path.clone());
         assert!(!store.is_new);
-        assert_eq!(store.snapshot().settings, Settings::default());
+        let expected = Settings {
+            auto_delete: false,
+            ..Default::default()
+        };
+        assert_eq!(store.snapshot().settings, expected);
         assert!(!dir.join("config.json.bad").exists());
 
         assert!(store.save().is_err());

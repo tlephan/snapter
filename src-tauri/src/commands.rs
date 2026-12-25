@@ -21,7 +21,7 @@ use crate::capture::{self, Mode};
 use crate::clipboard;
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
-use crate::library::{CaptureInfo, Kind};
+use crate::library::{CaptureInfo, Kind, MAX_AGE_DAYS};
 use crate::paths::{copy_atomic, write_atomic};
 use crate::pixels::Pixels;
 use crate::record;
@@ -187,10 +187,23 @@ pub async fn save_thumb(app: AppHandle, request: Request<'_>) -> AppResult<()> {
     .await
 }
 
+/// The captures that are old enough to be deleted by themselves, oldest first. The page deletes
+/// them: it knows which ones are in use.
+#[tauri::command]
+pub async fn old_captures(app: AppHandle) -> AppResult<Vec<String>> {
+    blocking(&app, |state| {
+        let oldest_kept = chrono::Local::now() - chrono::TimeDelta::days(MAX_AGE_DAYS);
+        state.library.taken_before(oldest_kept)
+    })
+    .await
+}
+
 /// Moves a capture to the Recycle Bin.
 #[tauri::command]
 pub async fn delete_capture(app: AppHandle, id: String) -> AppResult<()> {
     blocking(&app, move |state| {
+        // Quitting waits: old captures are deleted without the user knowing when.
+        let _writing = state.writes.begin();
         // Not while its files are still being written. The lock isn't kept: the Recycle Bin takes
         // most of a second, and the next capture has to get to the clipboard.
         drop(
