@@ -133,7 +133,7 @@ The pipe's name comes from the data folder, so a test instance with its own `SNA
 
 ### Close and quit
 
-The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then ends a recording in progress, and waits for captures and recordings that are still being written. When the window hides to the tray, `app:hidden` tells the page, so that no video plays on: a webview doesn't notice.
+The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting, lets a copy or a *Save* in progress finish (`quitLater` in `app.ts`), and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then ends a recording in progress, and waits for captures and recordings that are still being written. When the window hides to the tray, `app:hidden` tells the page, so that no video plays on: a webview doesn't notice.
 
 ### Shortcuts
 

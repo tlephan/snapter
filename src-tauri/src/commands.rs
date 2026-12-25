@@ -258,7 +258,8 @@ pub async fn load_picture(app: AppHandle, id: String, name: String) -> AppResult
 #[tauri::command]
 pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<()> {
     let image = image_of(&request)?;
-    blocking(&app, move |_| {
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
         clipboard::copy_image(&image, &image.to_png()?)
     })
     .await
@@ -308,7 +309,8 @@ pub async fn save_recording(
 #[tauri::command]
 pub async fn copy_recording(app: AppHandle, id: String, keep: Vec<(f64, f64)>) -> AppResult<()> {
     let handle = app.clone();
-    blocking(&app, move |_| {
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
         clipboard::copy_file(&record::finished_file(&handle, &id, &keep)?)
     })
     .await
@@ -350,20 +352,31 @@ impl Dialog {
         let Some(path) = save_dialog::ask(self.file, self.owner, folder.as_deref(), &name)? else {
             return Ok(None);
         };
-        write(&path)?;
-        state
-            .config
-            .update(|c| c.save_folder = path.parent().map(Path::to_path_buf));
-        state.config.save()?;
-        let shown = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned());
-        *state
-            .last_saved
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = Some(path);
-        Ok(shown)
+        save_as(state, path, write)
     }
+}
+
+/// Has `write` make the file at `path`, and remembers the place. Returns the file's name.
+fn save_as(
+    state: &AppState,
+    path: PathBuf,
+    write: impl FnOnce(&Path) -> AppResult<()>,
+) -> AppResult<Option<String>> {
+    // Not while the dialog is open: quitting would wait for the user.
+    let _writing = state.writes.begin();
+    write(&path)?;
+    state
+        .config
+        .update(|c| c.save_folder = path.parent().map(Path::to_path_buf));
+    state.config.save()?;
+    let shown = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    *state
+        .last_saved
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = Some(path);
+    Ok(shown)
 }
 
 fn is_jpeg(path: &Path) -> bool {
@@ -724,6 +737,33 @@ mod tests {
         ] {
             assert!(is_time(&name, kind), "{name}");
         }
+    }
+
+    #[test]
+    fn quitting_waits_for_a_file_that_is_being_saved() {
+        let app = TestApp::new("save");
+        let path = app.paths.root.join("shot.png");
+        let is_done = || app.writes.wait(Duration::ZERO);
+        let name = save_as(&app, path.clone(), |to| {
+            assert!(!is_done(), "it is being written");
+            Ok(write_atomic(to, b"PNG")?)
+        });
+        assert_eq!(name.unwrap().as_deref(), Some("shot.png"));
+        assert!(is_done());
+        assert_eq!(std::fs::read(&path).unwrap(), b"PNG");
+        assert_eq!(
+            app.config.snapshot().save_folder,
+            Some(app.paths.root.clone())
+        );
+        assert_eq!(*app.last_saved.lock().unwrap(), Some(path));
+
+        let other = app.paths.root.join("other").join("shot.png");
+        assert!(save_as(&app, other, |to| Ok(write_atomic(to, b"PNG")?)).is_err());
+        assert!(is_done(), "nor after a failure");
+        assert_eq!(
+            app.config.snapshot().save_folder,
+            Some(app.paths.root.clone())
+        );
     }
 
     #[test]

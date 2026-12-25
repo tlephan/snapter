@@ -79,6 +79,8 @@ export class App {
   private toolsTimer = 0;
   /** A recording is being copied or saved. */
   private isExporting = false;
+  /** Everything that is being copied or saved. Quitting waits for it. */
+  private readonly results = new Set<Promise<unknown>>();
   /** Shows that there are more colors, and the chosen one if it isn't in the palette. */
   private readonly customColor = document.createElement("button");
 
@@ -332,8 +334,34 @@ export class App {
         });
         return;
       }
+      if (this.results.size > 0) return this.quitLater();
     }
     await api.quitApp();
+  }
+
+  /** Quits when everything is copied and saved: ending now would leave half a file. */
+  private async quitLater(): Promise<void> {
+    await api.showWindow();
+    toast("Snapter quits when your file is ready.", {
+      duration: 60_000,
+      action: "Quit now",
+      onAction: () => void api.quitApp(),
+    });
+    const results = await Promise.allSettled(this.results);
+    // The user has to see what went wrong.
+    if (results.some((r) => r.status === "rejected")) return;
+    // Once more: something may have been drawn meanwhile.
+    await this.quit();
+  }
+
+  /** Has quitting wait for `result`. */
+  private async track<T>(result: Promise<T>): Promise<T> {
+    this.results.add(result);
+    try {
+      return await result;
+    } finally {
+      this.results.delete(result);
+    }
   }
 
   /* ---------------------------------------------------------------- results */
@@ -343,7 +371,7 @@ export class App {
     const image = this.editor.render();
     if (!image) return;
     try {
-      await api.copyImage(image);
+      await this.track(api.copyImage(image));
       this.say("Copied to the clipboard");
     } catch (err) {
       toast(`Couldn't copy: ${errorText(err)}`, { kind: "error" });
@@ -355,7 +383,7 @@ export class App {
     const image = this.editor.render();
     if (!image || !this.openId) return;
     try {
-      this.onSaved(await api.saveImage(this.openId, image));
+      this.onSaved(await this.track(api.saveImage(this.openId, image)));
     } catch (err) {
       toast(`Couldn't save: ${errorText(err)}`, { kind: "error" });
     }
@@ -372,9 +400,9 @@ export class App {
     this.isExporting = true;
     this.showState();
     try {
-      if (to === "save") this.onSaved(await api.saveRecording(openId, player.keep));
+      if (to === "save") this.onSaved(await this.track(api.saveRecording(openId, player.keep)));
       else {
-        await api.copyRecording(openId, player.keep);
+        await this.track(api.copyRecording(openId, player.keep));
         this.say("Copied to the clipboard");
       }
     } catch (err) {

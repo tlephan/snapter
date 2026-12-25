@@ -376,6 +376,62 @@ describe("edits", () => {
   });
 });
 
+describe("quitting while a file is being saved", () => {
+  /** Starts to save, and returns how to end that. */
+  const saving = async () => {
+    let done = (_: string | null) => {};
+    let failed = (_: string) => {};
+    on("save_image", () => new Promise((resolve, reject) => ([done, failed] = [resolve, reject])));
+    await click("btn-save");
+    return { done, failed };
+  };
+
+  it("waits for the file, and saves what was drawn meanwhile", async () => {
+    await start();
+    const { done } = await saving();
+    await emit("app:quit-requested");
+    expect(called("quit_app")).toHaveLength(0);
+    expect(called("show_window")).toHaveLength(1);
+    expect(toasts()).toEqual(["Snapter quits when your file is ready."]);
+    await key({ key: "r" });
+    await drag(100, 100, 150, 150);
+    done("shot.png");
+    await settle();
+    expect(called("save_edits")).toHaveLength(1);
+    expect(called("quit_app")).toHaveLength(1);
+  });
+
+  it("stays open when that fails, and quits at once when told to", async () => {
+    await start();
+    const first = await saving();
+    await emit("app:quit-requested");
+    first.failed("disk full");
+    await settle();
+    expect(toasts()).toContain("Couldn't save: disk full");
+    expect(called("quit_app")).toHaveLength(0);
+    await saving();
+    await emit("app:quit-requested");
+    [...byId("toasts").querySelectorAll<HTMLElement>(".toast-action")].at(-1)!.click();
+    expect(called("quit_app")).toHaveLength(1);
+  });
+
+  it("waits for a recording and for the clipboard, too", async () => {
+    captures = [capture("r4", { duration: 10_000 }), capture("c3")];
+    await start();
+    for (const command of ["save_recording", "copy_recording"]) {
+      let done = (_: null) => {};
+      on(command, () => new Promise((resolve) => (done = resolve)));
+      await click(command === "save_recording" ? "btn-save" : "btn-copy");
+      const before = called("quit_app").length;
+      await emit("app:quit-requested");
+      expect(called("quit_app"), command).toHaveLength(before);
+      done(null);
+      await settle();
+      expect(called("quit_app"), command).toHaveLength(before + 1);
+    }
+  });
+});
+
 describe("results", () => {
   it("are copied and saved, or say why not", async () => {
     await start();
