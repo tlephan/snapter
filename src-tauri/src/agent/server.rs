@@ -110,6 +110,13 @@ fn answer(app: &AppHandle, request: Request) -> Result<Answer, Refusal> {
     check_access(&state)?;
     match request {
         Request::Latest { full } => Ok(finished(app, &newest(&state)?, full)?),
+        Request::Open { full } => {
+            // The page says what it opened before it is ready.
+            if !state.drawings.wait_for_page(PAGE_TIMEOUT) {
+                return Err(no_editor().into());
+            }
+            Ok(finished(app, &open(&state)?, full)?)
+        }
         Request::Get { id, full } => Ok(finished(app, &id, full)?),
         Request::List { limit, titles } => {
             let captures = list(&state, limit, titles)?;
@@ -137,6 +144,20 @@ fn newest(state: &AppState) -> Result<String, Refusal> {
     newest
         .map(|info| info.id)
         .ok_or_else(|| Refusal::failed("There are no captures yet."))
+}
+
+/// The id of the capture that is open in the editor, which may be an older one.
+fn open(state: &AppState) -> Result<String, Refusal> {
+    state
+        .open_capture
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .ok_or_else(|| Refusal::failed("No capture is open in the editor."))
+}
+
+fn no_editor() -> AppError {
+    AppError::Unavailable("The editor didn't start.".into())
 }
 
 fn list(state: &AppState, limit: usize, titles: bool) -> AppResult<Vec<Listed>> {
@@ -237,7 +258,7 @@ impl Drawings {
         send: impl FnOnce(u64) -> AppResult<()>,
     ) -> AppResult<Pixels> {
         if !self.wait_for_page(page_patience) {
-            return Err(AppError::Unavailable("The editor didn't start.".into()));
+            return Err(no_editor());
         }
         let (request, drawn) = self.ask();
         send(request)?;
@@ -360,6 +381,16 @@ mod tests {
         // It counts at once, also when it is turned off again.
         app.config.update(|c| c.settings.agent_access = false);
         assert_eq!(check_access(&app), Err(Refusal::off()));
+    }
+
+    #[test]
+    fn the_open_capture_is_the_one_the_page_names() {
+        let app = TestApp::new("open");
+        let none = Refusal::failed("No capture is open in the editor.");
+        assert_eq!(open(&app), Err(none));
+        let id = "20261224-153012-481".to_owned();
+        *app.open_capture.lock().unwrap() = Some(id.clone());
+        assert_eq!(open(&app), Ok(id));
     }
 
     #[test]

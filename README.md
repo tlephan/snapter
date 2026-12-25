@@ -112,22 +112,24 @@ An agent that can run programs, such as Claude Code, can get your captures with 
 
    ```text
    When I mention a screenshot, run `snapter-cli latest` and open the PNG file it prints.
+   If I mean the one I have open in Snapter, run `snapter-cli open` instead.
    To see something on my screen, ask me with `snapter-cli pick`. More: `snapter-cli --help`.
    ```
 
 ```text
 snapter-cli latest          the newest capture, with your edits
+snapter-cli open            the one that is open in the editor, also if it is an older one
 snapter-cli pick            asks you to pick an area, a window or a screen
 snapter-cli list            the newest captures, with their ids
 snapter-cli get <id>        one of them
 snapter-cli --help          all options and exit codes
 ```
 
-`latest`, `pick` and `get` write a PNG file and print its path. Without `--out <file>`, it goes to `%TEMP%\snapter` and is deleted after a day, the next time an agent gets a picture. A picture larger than 2000 × 2000 pixels is made to fit, unless `--full` is given. `--json` prints the details for scripts.
+All but `list` write a PNG file and print its path. Without `--out <file>`, it goes to `%TEMP%\snapter` and is deleted after a day, the next time an agent gets a picture. A picture larger than 2000 × 2000 pixels is made to fit, unless `--full` is given. `--json` prints the details for scripts.
 
 - **Snapter sends nothing itself, but an agent may.** What it gets usually goes to its AI provider. That is why this is off at first.
 - **Agents get the finished picture.** What you blurred or cropped away isn't in it, and there is no option to get the original. Window titles are left out unless the agent asks for them (`--titles`).
-- **Agents don't get recordings.** `latest` is the newest picture, also when there is a newer video.
+- **Agents don't get recordings.** `latest` is the newest picture, also when there is a newer video, and `open` fails while a video is open.
 - **You choose what `pick` shows.** The screen says that an AI agent asks, and `Esc` says no. The capture is kept with your others, but your clipboard and the editor stay as they are.
 - **This is no lock.** A program that runs as you can also read your files, including the library folder below.
 

@@ -7,6 +7,7 @@
 - **Select several things you drew:** drag a frame around them with *Select*, or add one after the other with `Shift+click`. While you are zoomed in, dragging the empty part still moves the view; hold `Shift` for the frame.
 - **Hide something with a black box:** choose *Hide with → Solid* in the panel of the Blur tool. For a password, that is safer than a blur.
 - Steps are numbered again when you delete one, so no number is missing.
+- New command `snapter-cli open` for AI agents: the capture that is open in the editor, also if it isn't the newest.
 - Several pictures dropped, pasted or opened at once are all added. Before, only the first one was, without a word.
 - The keys for tools, copying, undo and so on also work on keyboards without Latin letters, such as Russian or Greek ones.
 

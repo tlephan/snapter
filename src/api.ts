@@ -31,6 +31,8 @@ export const api = {
   deleteCapture: (id: string) => invoke<void>("delete_capture", { id }),
   /** Keeps a capture however old it gets, or no longer. */
   keepCapture: (id: string, keep: boolean) => invoke<void>("keep_capture", { id, keep }),
+  /** Tells which capture is open in the editor, for AI agents. Null: none. */
+  captureOpened: (id: string | null) => invoke<void>("capture_opened", { id }),
   importImage: (image: Pixels) => sendImage<CaptureInfo>("import_image", image),
   newCanvas: () => invoke<CaptureInfo>("new_canvas"),
   /** Keeps a picture for a canvas. Returns the name of its file. */

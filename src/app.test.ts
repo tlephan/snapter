@@ -623,6 +623,22 @@ describe("results", () => {
     expect(toasts()).toContain("Couldn't save: disk full");
   });
 
+  it("say which capture is open, for AI agents", async () => {
+    const opened = () => called("capture_opened").map((c) => (c.args as { id: string | null }).id);
+    await start();
+    expect(opened()).toEqual(["c3"]);
+    const before = rust.calls.map((c) => c.command);
+    expect(before.indexOf("capture_opened"), "an agent may ask as soon as it is ready").toBeLessThan(before.indexOf("app_ready"));
+    document.querySelector<HTMLElement>('[data-id="c2"] .shot-open')!.click();
+    await settle();
+    captures.length = 0;
+    for (const id of ["c2", "c1", "c3"]) {
+      document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-delete`)!.click();
+      await settle();
+    }
+    expect(opened()).toEqual(["c3", "c2", null, "c1", null, "c3", null]);
+  });
+
   it("go to an AI agent, from the open capture or another one", async () => {
     edits.c1 = JSON.stringify({ version: 1, crop: null, items: [rect, picture] });
     await start();

@@ -205,7 +205,7 @@ export class App {
       const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
       const images = { image, pictures: await this.loadPictures(id, doc) };
       if (turn !== this.turn) return closeImages(images);
-      this.openId = id;
+      this.setOpenId(id);
       this.isMissingEdits = !unsaved && !isComplete(json, doc);
       this.player.close();
       this.editor.open(pixels, images, doc);
@@ -218,11 +218,16 @@ export class App {
     }
   }
 
+  private setOpenId(id: string | null): void {
+    this.openId = id;
+    void api.captureOpened(id);
+  }
+
   private async openRecording(id: string, length: number, turn: number, isNew: boolean): Promise<void> {
     const unsaved = this.saver.peek(id);
     const json = unsaved && "cuts" in unsaved ? cutsToJson(unsaved.cuts) : isNew ? null : await api.loadEdits(id);
     if (turn !== this.turn) return;
-    this.openId = id;
+    this.setOpenId(id);
     this.editor.close();
     this.player.open(videoUrl(id), length, json);
     this.strip.select(id);
@@ -342,7 +347,7 @@ export class App {
     const next = this.strip.neighbor(id);
     this.strip.remove(id);
     if (id !== this.openId) return this.showState();
-    this.openId = null;
+    this.setOpenId(null);
     this.strip.select(null);
     this.editor.close();
     this.player.close();

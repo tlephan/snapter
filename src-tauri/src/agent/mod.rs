@@ -39,6 +39,8 @@ const MAX_LINE: u64 = 1024 * 1024;
 pub enum Request {
     /// The newest capture.
     Latest { full: bool },
+    /// The capture that is open in the editor.
+    Open { full: bool },
     /// The capture with this id.
     Get { id: String, full: bool },
     /// The newest captures, newest first.

@@ -208,6 +208,15 @@ pub async fn keep_capture(app: AppHandle, id: String, keep: bool) -> AppResult<(
     .await
 }
 
+/// The page tells which capture is open in the editor, if any: an AI agent may ask for that one.
+#[tauri::command]
+pub fn capture_opened(state: State<'_, AppState>, id: Option<String>) {
+    *state
+        .open_capture
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = id;
+}
+
 /// Moves a capture to the Recycle Bin.
 #[tauri::command]
 pub async fn delete_capture(app: AppHandle, id: String) -> AppResult<()> {

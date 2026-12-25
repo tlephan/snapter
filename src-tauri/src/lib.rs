@@ -96,6 +96,8 @@ pub struct AppState {
     pub reveal: Reveal,
     /// Pictures the page draws for AI agents.
     pub drawings: agent::server::Drawings,
+    /// The id of the capture that is open in the editor, for AI agents.
+    pub open_capture: Mutex<Option<String>>,
     /// The capture taken last, until it is on disk.
     pub newest: Newest,
     revealed: AtomicBool,
@@ -122,6 +124,7 @@ impl AppState {
             last_saved: Mutex::new(None),
             reveal: Reveal::default(),
             drawings: Default::default(),
+            open_capture: Mutex::new(None),
             newest: Newest::default(),
             revealed: AtomicBool::new(false),
             pending_maximize: AtomicBool::new(maximized),
@@ -338,6 +341,7 @@ fn run_app(command: cli::Command) {
             commands::save_thumb,
             commands::old_captures,
             commands::keep_capture,
+            commands::capture_opened,
             commands::delete_capture,
             commands::import_image,
             commands::new_canvas,
