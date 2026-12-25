@@ -277,6 +277,29 @@ describe("changing", () => {
   });
 });
 
+describe("steps", () => {
+  const step = (id: number, n: number): Item => ({ ...createItem("step", id, { x: 0, y: 0 }, style, []), n }) as Item;
+  const doc: Doc = { ...EMPTY_DOC, items: [step(1, 1), step(2, 2), { ...make("rect", 0, 0, 9, 9), id: 3 } as Item, step(4, 3), step(5, 4)] };
+  const left = (...ids: number[]) => removeItems(doc, ids).items.flatMap((i) => (i.type === "step" ? [i.n] : []));
+
+  it("move up when one before them is removed", () => {
+    expect(left(1)).toEqual([1, 2, 3]);
+    expect(left(2)).toEqual([1, 2, 3]);
+    expect(left(5)).toEqual([1, 2, 3]);
+    expect(left(1, 4)).toEqual([1, 2]);
+    expect(left(1, 2, 4, 5)).toEqual([]);
+    expect(doc.items, "undo still has them").toMatchObject([{ n: 1 }, { n: 2 }, { id: 3 }, { n: 3 }, { n: 4 }]);
+  });
+
+  it("stay when no number is missing, and a gap from before does, too", () => {
+    expect(left(3)).toEqual([1, 2, 3, 4]);
+    const twice = { ...doc, items: [...doc.items, step(6, 2)] };
+    expect(removeItems(twice, [2]).items.map((i) => ("n" in i ? i.n : null))).toEqual([1, null, 3, 4, 2]);
+    const gap = { ...EMPTY_DOC, items: [step(1, 2), step(2, 5), step(3, 7)] };
+    expect(removeItems(gap, [2]).items).toMatchObject([{ n: 2 }, { n: 6 }]);
+  });
+});
+
 describe("several at once", () => {
   const items = (["rect", "arrow", "marker", "blur"] as const).map(
     (type, i) => ({ ...make(type, 10 * i, 0, 10 * i + 9, 9, { shadow: i < 2 }), id: i + 1 }) as Item,

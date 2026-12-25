@@ -645,8 +645,15 @@ export function replaceItems(doc: Doc, changed: readonly Item[]): Doc {
   return { ...doc, items: doc.items.map((i) => byId.get(i.id) ?? i) };
 }
 
+/** Without the items with these ids. The steps after a removed one move up, so that no number is missing. */
 export function removeItems(doc: Doc, ids: readonly number[]): Doc {
-  return { ...doc, items: doc.items.filter((i) => !ids.includes(i.id)) };
+  const items = doc.items.filter((i) => !ids.includes(i.id));
+  const numbers = (of: readonly Item[]) => new Set(of.flatMap((i) => (i.type === "step" ? [i.n] : [])));
+  const left = numbers(items);
+  const gone = [...numbers(doc.items)].filter((n) => !left.has(n));
+  if (gone.length === 0) return { ...doc, items };
+  const moveUp = (item: Item) => (item.type === "step" ? { ...item, n: item.n - gone.filter((n) => n < item.n).length } : item);
+  return { ...doc, items: items.map(moveUp) };
 }
 
 /** Adds copies of the items with these ids on top, `by` further right and down. */

@@ -28,7 +28,7 @@ The macOS version is new and gets its features step by step. This page describes
   | Callout | `C` | A text box that points at something |
   | Rectangle, ellipse, line | `R` `O` `L` | `Shift` for squares, circles and straight lines |
   | Pen, highlighter | `P` `H` | Draw freely, or mark text |
-  | Step | `N` | 1, 2, 3… with every click |
+  | Step | `N` | 1, 2, 3… with every click. Delete one, and those after it move up |
   | Blur | `B` | Makes an area unreadable, or covers it with a black box: *Hide with → Solid* |
   | Crop | `X` | Drag the edges, then `Enter` |
 

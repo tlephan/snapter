@@ -4,6 +4,7 @@
 
 - **Snapter comes to the Mac,** starting with captures: an area, a window or the whole screen, copied right away and open in the same editor. The shortcuts are `Control+Shift+4`, `3` and `2`. It needs macOS 14 and an Apple chip. Recording and AI agents aren't there yet. See *On a Mac* in the README for the first start.
 - **Hide something with a black box:** choose *Hide with → Solid* in the panel of the Blur tool. For a password, that is safer than a blur.
+- Steps are numbered again when you delete one, so no number is missing.
 - Several pictures dropped, pasted or opened at once are all added. Before, only the first one was, without a word.
 - The keys for tools, copying, undo and so on also work on keyboards without Latin letters, such as Russian or Greek ones.
 
