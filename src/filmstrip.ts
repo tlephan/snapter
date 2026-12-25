@@ -3,6 +3,7 @@
 
 import { previewUrl } from "./api";
 import { icon } from "./icons";
+import { local } from "./platform";
 import { duration, shortDate } from "./time";
 import type { CaptureInfo } from "./types";
 
@@ -40,7 +41,7 @@ export class Filmstrip {
     host.addEventListener(
       "wheel",
       (e) => {
-        if (host.scrollHeight > host.clientHeight + 1 || e.deltaY === 0 || e.ctrlKey) return;
+        if (host.scrollHeight > host.clientHeight + 1 || e.deltaY === 0 || e.ctrlKey || e.metaKey) return;
         e.preventDefault();
         host.scrollLeft += e.deltaY;
       },
@@ -155,8 +156,8 @@ export class Filmstrip {
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "shot-delete";
-    remove.title = "Move to the Recycle Bin";
-    remove.setAttribute("aria-label", `Move ${name} to the Recycle Bin`);
+    remove.title = local("Move to the Recycle Bin");
+    remove.setAttribute("aria-label", local(`Move ${name} to the Recycle Bin`));
     remove.innerHTML = icon("x", 12);
     el.append(open, remove);
     this.elements.set(capture.id, el);

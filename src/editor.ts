@@ -137,7 +137,7 @@ export class Editor {
     textBoxEl.addEventListener("input", () => this.onType());
     textBoxEl.addEventListener("blur", () => this.endTyping());
     textBoxEl.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) {
+      if (e.key === "Escape" || (e.key === "Enter" && (e.ctrlKey || e.metaKey))) {
         e.preventDefault();
         this.endTyping();
       }
@@ -671,7 +671,7 @@ export class Editor {
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
     if (!this.source) return;
-    if (e.ctrlKey) {
+    if (e.ctrlKey || e.metaKey) {
       this.zoomTo(this.view.scale * Math.exp(-Math.sign(e.deltaY) * Math.min(0.2, Math.abs(e.deltaY) / 500)), this.at(e));
       return;
     }

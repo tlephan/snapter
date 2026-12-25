@@ -2,11 +2,13 @@
 
 # Snapter - Screenshots with a simple editor
 
-A fast, 100% local screenshot app for Windows. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop. Or record it as a video, and cut out what doesn't belong.
+A fast, 100% local screenshot app for Windows and macOS. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop. Or, on Windows, record it as a video, and cut out what doesn't belong.
 
 ![Snapter with a capture open: an arrow, a box, a callout, a highlight and blurred email addresses drawn on it](./docs/screenshot.png)
 
 Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipboard and the files are native Rust; the editor is a dependency-free TypeScript page (about 28 KB of script gzipped).
+
+The macOS version is new and gets its features step by step. This page describes Windows; [On a Mac](#on-a-mac) says what is different there.
 
 ## Features
 
@@ -49,6 +51,25 @@ Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipbo
 ## Install
 
 Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no admin rights are needed, to `%LOCALAPPDATA%\Snapter\`. Snapter needs Windows 10 or 11 (x64). To update, install the new version over the old one; your captures stay where they are.
+
+## On a Mac
+
+Snapter for macOS takes captures and has the whole editor. It can't record videos yet, and AI agents can't get captures from it.
+
+It needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>_aarch64.dmg` and drag Snapter to *Applications*. Two things have to be allowed once:
+
+1. **The first start.** The app isn't registered with Apple, so macOS refuses to open it. Choose *Open Anyway* in *System Settings → Privacy & Security*.
+2. **The first capture.** Allow Snapter in *System Settings → Privacy & Security → Screen & System Audio Recording*. Then quit it and open it again. macOS may want this again after an update.
+
+| | Default |
+| --- | --- |
+| Capture an area or window | `Control+Shift+4` |
+| Capture the whole screen | `Control+Shift+3` |
+| Capture the same area again | `Control+Shift+2` |
+
+In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
+
+Quit Snapter from its menu, with `Command+Q` or from the icon in the menu bar. *Quit* in the Dock ends it at once, which can lose what you drew in the last second.
 
 ## Shortcuts from any app
 
@@ -134,20 +155,20 @@ snapter-cli --help          all options and exit codes
 
 ## Not included
 
-No scrolling capture, text recognition or uploads. Recordings have no webcam picture, and can't be drawn on or saved as GIF. Snapter is for Windows only: its capture code is written for Windows.
+No scrolling capture, text recognition or uploads. Recordings have no webcam picture, and can't be drawn on or saved as GIF. There is no version for Linux.
 
 Recording needs the video functions of Windows. On an N edition of Windows, add them first: *Windows Settings → System → Optional features → Media Feature Pack*. Everything else works without them.
 
 ## Development
 
-You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) 1.87 or later, and the Visual Studio C++ build tools.
+You need [Node.js](https://nodejs.org) 22 or later, [Rust](https://rustup.rs) 1.87 or later, and the Visual Studio C++ build tools, or Xcode's command line tools on a Mac.
 
 ```powershell
 npm install
 npm run app:dev      # run with hot reload
 npm test             # UI unit tests
 npm run test:rust    # Rust tests
-npm run app:build    # release build + installer in target/release/bundle/nsis/
+npm run app:build    # release build + installer in target/release/bundle/ (nsis/ or dmg/)
 ```
 
 Set `SNAPTER_HOME` to a scratch folder while developing, to keep your own captures out of it. See [ARCHITECTURE.md](ARCHITECTURE.md) for how it works and [AGENTS.md](AGENTS.md) for the rules of the code. Changes are in [CHANGELOG.md](CHANGELOG.md).

@@ -84,7 +84,9 @@
   box-sizing: border-box;
 }
 
-[hidden] {
+[hidden],
+/* What can't be done on a Mac yet (`platform.ts`). */
+:root[data-os="mac"] .windows-only {
   display: none !important;
 }
 

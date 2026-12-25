@@ -1,6 +1,8 @@
 // System-wide shortcuts (Settings → Shortcuts from any app). They are stored as text such as
 // "Super+Shift+KeyX": modifiers, then the key's `KeyboardEvent.code`, which Rust parses
-// (`shortcuts.rs`). Pure, so it can be tested.
+// (`shortcuts.rs`).
+
+import { onMac } from "./platform";
 
 /** What a shortcut needs from a key press. */
 export interface KeyPress {
@@ -32,8 +34,9 @@ export function toShortcut(e: KeyPress): string | null {
   return parts.join("+");
 }
 
-// How Windows orders modifiers.
-const ORDER = ["Super", "Ctrl", "Alt", "Shift"];
+// How Windows and macOS order modifiers, and what they are called there.
+const ON_WINDOWS = { Super: "Win", Ctrl: "Ctrl", Alt: "Alt", Shift: "Shift" };
+const ON_MAC = { Ctrl: "⌃", Alt: "⌥", Shift: "⇧", Super: "⌘" };
 const MODIFIERS: Record<string, string> = { SUPER: "Super", CTRL: "Ctrl", CONTROL: "Ctrl", ALT: "Alt", SHIFT: "Shift" };
 const SYMBOLS: Record<string, string> = {
   BACKQUOTE: "`",
@@ -53,14 +56,15 @@ const SYMBOLS: Record<string, string> = {
   ARROWRIGHT: "→",
 };
 
-/** How a stored shortcut reads: "Win+Shift+X", or "Off" when empty. */
+/** How a stored shortcut reads: "Win+Shift+X", on a Mac "⇧⌘X", or "Off" when empty. */
 export function shortcutLabel(shortcut: string): string {
   if (!shortcut) return "Off";
   const parts = shortcut.split("+").map((p) => p.trim().toUpperCase());
   const key = parts.pop() ?? "";
   const mods = parts.map((m) => MODIFIERS[m]);
-  const sorted = ORDER.filter((m) => mods.includes(m)).map((m) => (m === "Super" ? "Win" : m));
-  return [...sorted, keyLabel(key)].join("+");
+  const names = Object.entries(onMac() ? ON_MAC : ON_WINDOWS);
+  const sorted = names.filter(([m]) => mods.includes(m)).map(([, name]) => name);
+  return [...sorted, keyLabel(key)].join(onMac() ? "" : "+");
 }
 
 /** "KEYN" -> "N", "DIGIT1" -> "1", "COMMA" -> ",", "NUMPAD5" -> "Num 5", "PAGEUP" -> "PageUp". */

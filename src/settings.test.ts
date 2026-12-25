@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { api } from "./api";
 import { SettingsDialog } from "./settings";
-import { openPage, settle } from "./test-page";
+import { openPage, settle, useMac } from "./test-page";
 import type { Settings, ShortcutProblems } from "./types";
 import { byId } from "./ui";
 
@@ -78,6 +78,18 @@ describe("the dialog", () => {
     const open = vi.spyOn(api, "openKeyboardSettings").mockResolvedValue();
     byId("btn-keyboard-settings").click();
     expect(open).toHaveBeenCalledOnce();
+  });
+
+  it("lists the keys that this system has", () => {
+    const listed = () => [...byId("keys").querySelectorAll("kbd")].map((kbd) => kbd.textContent);
+    make();
+    expect(listed()).toContain("Ctrl+Z / Ctrl+Y");
+    expect(listed()).toContain("I / O");
+    openPage();
+    useMac();
+    make();
+    expect(listed()).toContain("⌘Z / ⌘Y");
+    expect(listed(), "there are no recordings yet").not.toContain("I / O");
   });
 
   it("opens once, and closes with its button or a click beside it", () => {

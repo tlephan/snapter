@@ -46,4 +46,6 @@ it("captures at once unless told otherwise, and never fails to log", async () =>
 it("asks for a preview by id and version", () => {
   expect(previewUrl("c1", 4)).toBe("http://capture.localhost/c1?v=4");
   expect(videoUrl("c1")).toBe("http://capture.localhost/video/c1");
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" });
+  expect(previewUrl("c1", 4), "on a Mac").toBe("capture://localhost/c1?v=4");
 });

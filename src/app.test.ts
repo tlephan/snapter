@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
 import type { Item } from "./model";
-import { VIEW, openPage, settle, type Page } from "./test-page";
+import { VIEW, openPage, settle, useMac, type Page } from "./test-page";
 import type { CaptureInfo, Settings } from "./types";
 import { byId } from "./ui";
 
@@ -994,6 +994,22 @@ describe("the keyboard", () => {
     expect(called("new_canvas")).toHaveLength(1);
     expect((await key({ key: "q", ctrlKey: true })).defaultPrevented).toBe(false);
     expect((await key({ key: "z", ctrlKey: true, altKey: true })).defaultPrevented).toBe(false);
+  });
+
+  it("has them with Command on a Mac, and the names that things have there", async () => {
+    useMac();
+    captures = [capture("c1", { canvas: true })];
+    await start({ settings: { captureShortcut: "Ctrl+Shift+Digit4", recordShortcut: "" } });
+    expect(byId("btn-capture").title).toBe("Capture an area, a window or a screen (⌃⇧4 in any app)");
+    expect(byId("btn-copy").title).toBe("Copy the picture with everything on it (⌘C)");
+    await key({ key: "v" });
+    expect(byId("info-hint").textContent).toMatch(/^Press ⌘V to put a picture on it/);
+    expect((await key({ key: "c", ctrlKey: true })).defaultPrevented).toBe(false);
+    expect(called("copy_image")).toHaveLength(0);
+    expect((await key({ key: "c", metaKey: true })).defaultPrevented).toBe(true);
+    expect(called("copy_image")).toHaveLength(1);
+    expect((await key({ key: "r", code: "KeyR", metaKey: true })).defaultPrevented, "loads the page again").toBe(true);
+    expect(document.querySelector<HTMLElement>(".shot [title^='Move']")?.title).toBe("Move to the Trash");
   });
 
   it("is for the picture after it was drawn on, not for what was clicked before", async () => {

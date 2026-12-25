@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Snapter comes to the Mac,** starting with captures: an area, a window or the whole screen, copied right away and open in the same editor. The shortcuts are `Control+Shift+4`, `3` and `2`. It needs macOS 14 and an Apple chip. Recording and AI agents aren't there yet. See *On a Mac* in the README for the first start.
+
 ## 0.8.1 - 2026-12-25
 
 - **Captures and recordings older than 60 days now go to the Recycle Bin by themselves.** This is on unless you turn it off: *Settings → Your captures → Delete captures older than 60 days*. The capture that is open stays.

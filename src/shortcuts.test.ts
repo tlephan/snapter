@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { shortcutLabel, toShortcut, type KeyPress } from "./shortcuts";
 
 const press = (code: string, mods: Partial<KeyPress> = {}): KeyPress => ({
@@ -9,6 +9,8 @@ const press = (code: string, mods: Partial<KeyPress> = {}): KeyPress => ({
   metaKey: false,
   ...mods,
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 it("records modifiers, then the key's code, as Rust parses them", () => {
   // The same text as the defaults (shortcuts.rs), so the two compare equal.
@@ -40,5 +42,13 @@ it("reads the way Windows writes shortcuts", () => {
   expect(shortcutLabel("Alt+NumpadAdd")).toBe("Alt+Num Add");
   expect(shortcutLabel("Ctrl+Space")).toBe("Ctrl+Space");
   expect(shortcutLabel("Control+F12")).toBe("Ctrl+F12");
+  expect(shortcutLabel("")).toBe("Off");
+});
+
+it("reads the way a Mac writes shortcuts, on one", () => {
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" });
+  expect(shortcutLabel("Ctrl+Shift+Digit4")).toBe("⌃⇧4");
+  expect(shortcutLabel("Super+Shift+Alt+KeyX")).toBe("⌥⇧⌘X");
+  expect(shortcutLabel("Ctrl+Shift+F9")).toBe("⌃⇧F9");
   expect(shortcutLabel("")).toBe("Off");
 });

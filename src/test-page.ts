@@ -164,6 +164,7 @@ export function openPage(): Page {
   trackListeners();
   document.documentElement.removeAttribute("style");
   delete document.documentElement.dataset.theme;
+  delete document.documentElement.dataset.os;
   document.body.innerHTML = html.slice(html.indexOf("<body>") + 6, html.indexOf("<script"));
 
   const canvas = fakeContext();
@@ -190,6 +191,12 @@ export function openPage(): Page {
   vi.stubGlobal("cancelAnimationFrame", () => (next = null));
   for (const popover of document.querySelectorAll<HTMLElement>("[popover]")) popover.hidePopover = vi.fn();
   return { canvas, size, video: fakeVideo(), frame: () => next?.(), resized: () => resized() };
+}
+
+/** Has the page run on a Mac until `vi.unstubAllGlobals`. */
+export function useMac(): void {
+  const agent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)";
+  vi.stubGlobal("navigator", Object.create(navigator, { userAgent: { value: agent } }));
 }
 
 /** Lets everything that waits for a promise go on. */
