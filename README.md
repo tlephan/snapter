@@ -42,7 +42,7 @@ The macOS version is new and gets its features step by step. This page describes
   - *Pause* or *Stop* it on the bar, which never shows in the video. *Discard* moves it to the Recycle Bin. The shortcut stops it, too. Recording a window records its place on the screen, so leave the window where it is;
   - watch it in the window. Drag the two handles below the video, or press `I` and `O` while it plays, to select a part: *Cut out* leaves it out, *Keep only* leaves everything else out. You can cut as often as you like, undo it, or restore it all weeks later;
   - `Ctrl+C` copies the video as a file, to paste in a chat, a mail or a folder. `Ctrl+S` saves it as MP4 (H.264 and AAC, 30 frames per second), which plays everywhere. *Picture of this frame* makes a capture you can draw on.
-- **Other pictures too.** Paste one (`Ctrl+V`), open a file (`Ctrl+O`) or drop it on the window.
+- **Other pictures too.** Paste them (`Ctrl+V`), open files (`Ctrl+O`) or drop them on the window, also several at once.
 - **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.
 - **At home on your desktop.** Tray icon, optional *Start with Windows*, light and dark theme, several monitors with different scaling, and shortcuts you can change.
 - **Ready for AI agents,** if you want: tell one to look at your screenshot, and it sees your arrows and notes. See [AI agents](#ai-agents).

@@ -526,13 +526,18 @@ export class App {
     }
   }
 
-  /** Adds a picture from a file or the clipboard as a new capture. */
-  private async importPicture(file: Blob): Promise<void> {
-    try {
-      await this.openNew(await api.importImage(await readPicture(file)));
-    } catch (err) {
-      this.onPictureError(err);
+  /** Adds pictures from files or the clipboard as new captures, and opens the last one. */
+  private async importPictures(files: readonly Blob[]): Promise<void> {
+    let last: CaptureInfo | null = null;
+    for (const file of files) {
+      try {
+        last = await api.importImage(await readPicture(file));
+        this.strip.add(last, true);
+      } catch (err) {
+        this.onPictureError(err);
+      }
     }
+    if (last) await this.openNew(last);
   }
 
   /** The open capture if it is a canvas, and not out of sight under all captures. */
@@ -541,10 +546,20 @@ export class App {
     return this.strip.info(this.openId)?.canvas ? this.openId : null;
   }
 
-  /** A pasted or dropped picture goes onto the open canvas. Without one, it is a new capture. */
-  private async takePicture(file: Blob): Promise<void> {
+  /** Pasted or dropped pictures go onto the open canvas. Without one, each is a new capture. */
+  private async takePictures(files: readonly Blob[]): Promise<void> {
     const id = this.canvasId;
-    if (!id) return this.importPicture(file);
+    if (!id) return this.importPictures(files);
+    for (const [i, file] of files.entries()) {
+      if (i > 0 && id !== this.openId) {
+        toast("Not all pictures are on the canvas: another capture was opened meanwhile.");
+        return;
+      }
+      await this.putOnCanvas(id, file);
+    }
+  }
+
+  private async putOnCanvas(id: string, file: Blob): Promise<void> {
     try {
       const pixels = await readPicture(file);
       const name = await api.addPicture(id, pixels);
@@ -565,7 +580,7 @@ export class App {
     try {
       for (const item of await navigator.clipboard.read()) {
         const type = item.types.find((t) => t.startsWith("image/"));
-        if (type) return await this.takePicture(await item.getType(type));
+        if (type) return await this.takePictures([await item.getType(type)]);
       }
       toast("There is no picture on the clipboard.");
     } catch {
@@ -734,20 +749,18 @@ export class App {
 
     byId<HTMLInputElement>("file").addEventListener("change", (e) => {
       const input = e.target as HTMLInputElement;
-      const file = input.files?.[0];
+      const files = [...(input.files ?? [])];
       input.value = ""; // the same file can be opened again
-      if (file) void this.importPicture(file);
+      void this.importPictures(files);
     });
     document.addEventListener("paste", (e) => {
       if (isTyping(e.target)) return;
-      const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-      if (file) void this.takePicture(file);
+      void this.takePictures(picturesIn(e.clipboardData));
     });
     document.addEventListener("dragover", (e) => e.preventDefault());
     document.addEventListener("drop", (e) => {
       e.preventDefault();
-      const file = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith("image/"));
-      if (file) void this.takePicture(file);
+      void this.takePictures(picturesIn(e.dataTransfer));
     });
     document.addEventListener("contextmenu", (e) => {
       if (!isTyping(e.target)) e.preventDefault();
@@ -1105,6 +1118,8 @@ async function readPicture(file: Blob): Promise<Pixels> {
   bitmap.close();
   return { width, height, data: ctx.getImageData(0, 0, width, height).data };
 }
+
+const picturesIn = (data: DataTransfer | null): File[] => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
 function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === "text");

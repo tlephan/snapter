@@ -677,6 +677,42 @@ describe("pictures", () => {
     expect(called("import_image")).toHaveLength(1);
   });
 
+  it("all become captures when several come at once, and the last one opens", async () => {
+    await start();
+    let next = 10;
+    on("import_image", () => capture(`d${next++}`));
+    await send("drop", [file(), file("text/plain"), file(), file()]);
+    expect(shots()).toEqual(["d12", "d11", "d10", "c3", "c2", "c1"]);
+    expect(current()).toBe("d12");
+    expect(called("load_image").map((c) => (c.args as { id: string }).id), "only that one").toEqual(["c3", "d12"]);
+    vi.mocked(createImageBitmap).mockResolvedValueOnce(await createImageBitmap(file())).mockRejectedValueOnce(new DOMException("bad"));
+    await send("paste", [file(), file()]);
+    expect([current(), toasts()]).toEqual(["d13", ["This file isn't a picture Snapter can read."]]);
+  });
+
+  it("all go onto the canvas when several come at once, until it is left", async () => {
+    await start();
+    await click("btn-canvas");
+    let number = 1;
+    on("add_picture", () => `picture-${number++}.png`);
+    await send("drop", [file(), file(), file()]);
+    await settle();
+    await pause();
+    const saved = JSON.parse((called("save_edits").at(-1)!.args as { json: string }).json) as { items: { file: string; x: number }[] };
+    expect(saved.items.map((i) => i.file)).toEqual(["picture-1.png", "picture-2.png", "picture-3.png"]);
+    expect(new Set(saved.items.map((i) => i.x)).size, "none covers another").toBe(3);
+
+    let added = (_: string) => {};
+    on("add_picture", () => new Promise((resolve) => (added = resolve)));
+    await send("drop", [file(), file()]);
+    document.querySelector<HTMLElement>('[data-id="c3"] .shot-open')!.click();
+    await settle();
+    added("picture-4.png");
+    await settle();
+    expect(called("add_picture")).toHaveLength(4);
+    expect(toasts()).toEqual(["Not all pictures are on the canvas: another capture was opened meanwhile."]);
+  });
+
   it("stay off a canvas that was left meanwhile", async () => {
     await start();
     await click("btn-canvas");
@@ -749,6 +785,9 @@ describe("pictures", () => {
     expect(called("import_image")).toHaveLength(0);
     await choose([file()]);
     expect(called("import_image")).toHaveLength(1);
+    expect(input.multiple).toBe(true);
+    await choose([file(), file()]);
+    expect(called("import_image")).toHaveLength(3);
   });
 });
 
