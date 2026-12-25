@@ -1069,7 +1069,7 @@ export class App {
       byId("info-title").textContent = info?.title || (info?.canvas ? "Canvas" : "Capture");
       byId("info-hint").textContent = info?.canvas
         ? local("Press Ctrl+V to put a picture on it, as many as you like. Then pick a tool above to draw.")
-        : "Pick a tool above, or click something you drew to change it.";
+        : "Pick a tool above, or click something you drew to change it. Hold Shift to select several.";
       byId("info-details").textContent = info ? `${info.width} × ${info.height}, ${shortDate(info.created)}` : "";
       return;
     }

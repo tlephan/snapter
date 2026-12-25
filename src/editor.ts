@@ -5,6 +5,7 @@ import { History } from "./history";
 import {
   EMPTY_DOC,
   boundsOf,
+  boxBetween,
   boxHandles,
   createItem,
   dragHandle,
@@ -12,6 +13,7 @@ import {
   handlesOf,
   isWorthKeeping,
   itemAt,
+  itemsWithin,
   nextId,
   normalizeCrop,
   placePicture,
@@ -62,9 +64,12 @@ export interface Subject {
 
 type Action =
   | { kind: "pan"; from: Point }
-  | { kind: "draw"; from: Point; item: Item }
-  /** `held` is the item under the pointer. */
-  | { kind: "move"; from: Point; items: readonly Item[]; held: number; moved: boolean }
+  /** `before` are the ids that stay selected if it turns out to be a click. */
+  | { kind: "draw"; from: Point; item: Item; before: readonly number[] }
+  /** `clicked` are the ids to select if nothing moves. */
+  | { kind: "move"; from: Point; items: readonly Item[]; clicked: readonly number[]; moved: boolean }
+  /** A frame around what to select, besides `before`. */
+  | { kind: "select"; from: Point; to: Point; before: readonly number[] }
   | { kind: "handle"; item: Item; handle: HandleName }
   | { kind: "crop"; from: Point; start: Rect; handle: HandleName | "move" | "new" };
 
@@ -396,6 +401,7 @@ export class Editor {
   private abandon(): void {
     if (!this.action) return;
     if (this.action.kind === "crop") this.cropping = this.action.start;
+    if (this.action.kind === "select") this.selected = this.action.before;
     this.action = null;
     this.redraw();
     this.events.onChange();
@@ -540,23 +546,29 @@ export class Editor {
     }
     const held = itemAt(selection, p, this.slack(3), measure);
     if (held) {
-      this.action = { kind: "move", from: p, items: selection, held: held.id, moved: false };
+      // With Shift, a click takes it off the selection.
+      const clicked = e.shiftKey ? this.selected.filter((id) => id !== held.id) : [held.id];
+      this.action = { kind: "move", from: p, items: selection, clicked, moved: false };
       return;
     }
+    // Shift adds to what is selected.
+    const before = e.shiftKey ? this.selected : [];
     if (this.tool === "select") {
       const item = itemAt(this.doc.items, p, this.slack(4), measure);
-      this.select(item ? [item.id] : []);
-      if (item) this.action = { kind: "move", from: p, items: [item], held: item.id, moved: false };
+      const clicked = item ? [...before, item.id] : before;
+      this.select(clicked);
+      if (item) this.action = { kind: "move", from: p, items: this.selection, clicked, moved: false };
+      else if (e.shiftKey || !this.view.overflows) this.action = { kind: "select", from: p, to: p, before };
       else {
         this.action = { kind: "pan", from: this.at(e) };
-        if (this.view.overflows) this.canvas.style.cursor = "grabbing";
+        this.canvas.style.cursor = "grabbing";
       }
       return;
     }
     if (this.tool === "crop") return;
     this.selected = [];
     const item = createItem(this.tool, nextId(this.doc.items), p, this.styles[this.tool], this.doc.items);
-    this.action = { kind: "draw", from: p, item };
+    this.action = { kind: "draw", from: p, item, before };
     this.redraw();
   }
 
@@ -594,6 +606,10 @@ export class Editor {
         action.items = this.doc.items.filter((i) => ids.includes(i.id)).map((i) => translate(i, dx, dy));
         break;
       }
+      case "select":
+        action.to = p;
+        this.select([...action.before, ...this.framed(action).filter((id) => !action.before.includes(id))]);
+        break;
       case "handle": {
         const original = this.doc.items.find((i) => i.id === action.item.id);
         if (original) action.item = dragHandle(original, action.handle, p, e.shiftKey, measure);
@@ -620,6 +636,11 @@ export class Editor {
     }
   }
 
+  /** The ids of what is in the frame that is dragged. */
+  private framed({ from, to }: { from: Point; to: Point }): number[] {
+    return itemsWithin(this.doc.items, boxBetween(from, to), measure).map((i) => i.id);
+  }
+
   private onUp(e: PointerEvent): void {
     const { action } = this;
     if (!action) return;
@@ -627,12 +648,12 @@ export class Editor {
     const p = this.view.toImage(this.at(e));
     switch (action.kind) {
       case "draw":
-        this.finishDrawing(action.item, p);
+        this.finishDrawing(action.item, p, action.before);
         break;
       case "move":
         if (action.moved) this.commit(replaceItems(this.doc, action.items));
         // A click on one of several selects only that one.
-        else this.select([action.held]);
+        else this.select(action.clicked);
         break;
       case "handle":
         this.commit(replaceItems(this.doc, [action.item]));
@@ -644,7 +665,7 @@ export class Editor {
     this.redraw();
   }
 
-  private finishDrawing(item: Item, p: Point): void {
+  private finishDrawing(item: Item, p: Point, before: readonly number[]): void {
     if (item.type === "text") {
       this.startTyping(item, true);
     } else if (item.type === "callout") {
@@ -657,7 +678,7 @@ export class Editor {
     } else {
       // A plain click selects, with any tool.
       const hit = itemAt(this.doc.items, p, this.slack(4), measure);
-      this.selected = hit ? [hit.id] : [];
+      this.selected = hit ? [...before, hit.id] : before;
       this.events.onChange();
     }
   }
@@ -800,6 +821,7 @@ export class Editor {
 
     if (this.cropping) this.drawCrop(this.cropping);
     else if (!this.typing && this.action?.kind !== "draw") this.drawSelection();
+    if (this.action?.kind === "select") this.drawFrame(boxBetween(this.action.from, this.action.to));
   }
 
   /** One item is changed by its handles; several are only moved together. */
@@ -826,6 +848,20 @@ export class Editor {
       ctx.setLineDash([]);
     }
     for (const handle of this.selectionHandles) this.drawHandle(handle);
+  }
+
+  /** The frame that is dragged around what to select. */
+  private drawFrame(frame: Rect): void {
+    const { ctx } = this;
+    const { x, y, w, h } = this.rectToView(frame);
+    ctx.save();
+    ctx.strokeStyle = this.accent;
+    ctx.fillStyle = this.accent;
+    ctx.lineWidth = devicePixelRatio;
+    ctx.strokeRect(x, y, w, h);
+    ctx.globalAlpha = 0.1;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
   }
 
   private drawHandle(handle: Handle): void {

@@ -16,6 +16,7 @@ import {
   isOn,
   isWorthKeeping,
   itemAt,
+  itemsWithin,
   nextId,
   normalizeCrop,
   outlineDashes,
@@ -331,6 +332,13 @@ describe("several at once", () => {
     expect(arrow).not.toHaveProperty("fill");
     expect(marker).toMatchObject({ color: "#00ff00", shadow: false });
     expect(blur).toEqual({ ...items[3], fill: "solid" });
+  });
+
+  it("are taken by a frame around all of each", () => {
+    const within = (x: number, y: number, w: number, h: number) => itemsWithin(items, { x, y, w, h }, measure).map((i) => i.id);
+    expect(within(0, 0, 39, 9)).toEqual([1, 2, 3, 4]);
+    expect(within(-5, -5, 26, 20), "the third one is only touched").toEqual([1, 2]);
+    expect(within(2, 2, 5, 5), "inside the first one").toEqual([]);
   });
 
   it("show what they have in common", () => {

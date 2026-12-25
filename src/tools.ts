@@ -15,7 +15,7 @@ export interface Tool {
 }
 
 export const TOOLS: readonly Tool[] = [
-  { name: "select", label: "Select", key: "v", icon: "cursor", hint: "Click something to change it. Drag the empty part to move the view." },
+  { name: "select", label: "Select", key: "v", icon: "cursor", hint: "Click something to change it, or drag around several. Shift adds to them." },
   { name: "arrow", label: "Arrow", key: "a", icon: "arrow", hint: "Drag toward what you want to point at. Shift keeps it straight." },
   { name: "text", label: "Text", key: "t", icon: "text", hint: "Click where the text goes. Esc or a click elsewhere ends it." },
   { name: "callout", label: "Callout", key: "c", icon: "callout", hint: "Press on what you want to explain, drag to where the text goes." },

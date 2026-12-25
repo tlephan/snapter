@@ -399,6 +399,14 @@ export function itemAt(items: readonly Item[], p: Point, slack: number, measure:
   return found.findLast((item) => layerOf(item) === top) ?? null;
 }
 
+/** The items that are inside `area` as a whole: a frame around others isn't taken along with them. */
+export function itemsWithin(items: readonly Item[], area: Rect, measure: Measure): Item[] {
+  return items.filter((item) => {
+    const { x, y, w, h } = boundsOf(item, measure);
+    return inside(area, { x, y }) && inside(area, { x: x + w, y: y + h });
+  });
+}
+
 /**
  * The part of the image that a blur hides, or null if it is beside it. In whole pixels: one that is
  * covered in part would keep some of what it shows.
