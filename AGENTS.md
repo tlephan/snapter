@@ -77,7 +77,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - Structs shared with the UI use `#[serde(rename_all = "camelCase")]` and match `src/types.ts`.
 
 **TypeScript / UI**
-- Strict mode, no UI framework, no new runtime dependencies without a strong reason. The script bundle is about 29 KB gzipped; keep it small.
+- Strict mode, no UI framework, no new runtime dependencies without a strong reason.
 - Items and documents are never changed in place; undo relies on it.
 - Styling: use the CSS custom properties in `styles.css`, support light and dark, and respect `prefers-reduced-motion`.
 - UI text is plain, sentence case, and short.
