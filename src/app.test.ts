@@ -472,6 +472,25 @@ describe("results", () => {
     expect(called("not_drawn")[0]!.args).toMatchObject({ request: 9, error: expect.stringContaining("may show what they hid") });
   });
 
+  it("don't go to an AI agent from the open capture either, until it is edited", async () => {
+    edits.c3 = JSON.stringify({ version: 1, crop: null, items: [rect, { ...rect, id: 2, type: "pixelate" }] });
+    await start();
+    expect(current()).toBe("c3");
+    await emit("agent:draw", { request: 11, id: "c3" });
+    expect(called("drawn")).toHaveLength(0);
+    expect(called("not_drawn")[0]!.args).toMatchObject({ request: 11, error: expect.stringContaining("may show what they hid") });
+    // From now on, what the user sees is what is saved.
+    await key({ key: "b" });
+    await drag(100, 100, 150, 150);
+    await emit("agent:draw", { request: 12, id: "c3" });
+    expect(called("drawn").map((c) => c.headers["x-id"])).toEqual(["12"]);
+    // Another one isn't held back for it.
+    document.querySelector<HTMLElement>('[data-id="c2"] .shot-open')!.click();
+    await settle();
+    await emit("agent:draw", { request: 13, id: "c2" });
+    expect(called("drawn")).toHaveLength(2);
+  });
+
   it("go to an AI agent with edits that couldn't be saved", async () => {
     await start();
     fail("save_edits");

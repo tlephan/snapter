@@ -66,6 +66,8 @@ const SIZE_LABELS: Record<DrawnType, string> = {
   blur: "Strength",
 };
 const GONE = "This capture is no longer in the library";
+/** For an AI agent. */
+const MISSING_EDITS = "Some of what the user drew on this capture can't be read, so it may show what they hid.";
 
 export class App {
   private editor!: Editor;
@@ -81,6 +83,11 @@ export class App {
   private isExporting = false;
   /** Everything that is being copied or saved. Quitting waits for it. */
   private readonly results = new Set<Promise<unknown>>();
+  /**
+   * Some of what was drawn on the open capture couldn't be read, so it isn't shown. The next edit
+   * makes what is shown the capture's edits.
+   */
+  private isMissingEdits = false;
   /** Shows that there are more colors, and the chosen one if it isn't in the palette. */
   private readonly customColor = document.createElement("button");
 
@@ -183,10 +190,12 @@ export class App {
       const [pixels, json] = await Promise.all([api.loadImage(id), isNew ? null : api.loadEdits(id)]);
       const image = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
       // Edits that couldn't be saved yet are newer than the file.
-      const doc = this.unsavedDoc(id) ?? parseDoc(json, { w: pixels.width, h: pixels.height });
+      const unsaved = this.unsavedDoc(id);
+      const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
       const images = { image, pictures: await this.loadPictures(id, doc) };
       if (turn !== this.turn) return closeImages(images);
       this.openId = id;
+      this.isMissingEdits = !unsaved && !isComplete(json, doc);
       this.player.close();
       this.editor.open(pixels, images, doc);
       this.strip.select(id);
@@ -291,6 +300,7 @@ export class App {
   private onEdit(): void {
     const images = this.editor.drawnOn;
     if (!this.openId || !images) return;
+    this.isMissingEdits = false;
     this.saver.change(this.openId, { doc: this.editor.doc, images, size: this.editor.imageSize });
   }
 
@@ -443,15 +453,14 @@ export class App {
   /** The finished picture of any capture. What the user has open, and is doing, stays as it is. */
   private async finished(id: string): Promise<Pixels> {
     const open = id === this.openId ? this.editor.peek() : null;
+    if (open && this.isMissingEdits) throw new Error(MISSING_EDITS);
     if (open) return open;
     // Its last edits may be on their way to the disk. Those that can't be saved are still here.
     await this.saver.flush();
     const [pixels, json] = await Promise.all([api.loadImage(id, true), api.loadEdits(id)]);
     const unsaved = this.unsavedDoc(id);
     const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
-    if (!unsaved && !isComplete(json, doc)) {
-      throw new Error("Some of what the user drew on this capture can't be read, so it may show what they hid.");
-    }
+    if (!unsaved && !isComplete(json, doc)) throw new Error(MISSING_EDITS);
     const image = await createImageBitmap(new ImageData(pixels.data, pixels.width, pixels.height));
     const images = { image, pictures: await this.loadPictures(id, doc) };
     try {
