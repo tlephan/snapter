@@ -170,6 +170,8 @@ export class Filmstrip {
     if (e.key === "Delete") {
       e.preventDefault();
       e.stopPropagation();
+      // Held down, it would delete one after the other.
+      if (e.repeat) return;
       const next = (shot.nextElementSibling ?? shot.previousElementSibling) as HTMLElement | null;
       next?.querySelector<HTMLElement>(".shot-open")?.focus();
       this.events.onDelete(shot.dataset.id!);

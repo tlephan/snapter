@@ -329,8 +329,15 @@ export class Editor {
     // With another tool, a press beside the items would draw instead of letting go of them.
     this.setTool("select");
     this.select(this.doc.items.map((i) => i.id));
-    // The keys that follow are meant for the items, not for the button or capture clicked before.
-    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    this.takeKeys();
+  }
+
+  /**
+   * The keys that follow are meant for the picture, not for the button or capture clicked before:
+   * there, Delete would put the whole capture in the Recycle Bin.
+   */
+  private takeKeys(): void {
+    this.canvas.focus({ preventScroll: true });
   }
 
   /** Puts a picture on the image, ready to be moved. `file` is where it is kept. */
@@ -343,6 +350,7 @@ export class Editor {
     const item = placePicture(file, { w: picture.width, h: picture.height }, this.doc, this.imageSize);
     this.selected = [item.id];
     this.commit({ ...this.doc, items: [...this.doc.items, item] });
+    this.takeKeys();
   }
 
   deleteSelected(): void {
@@ -504,7 +512,9 @@ export class Editor {
     }
     const pan = e.button === 1 || (e.button === 0 && this.spaceDown);
     if (e.button !== 0 && !pan) return;
+    // This also keeps the browser from moving the focus here.
     e.preventDefault();
+    this.takeKeys();
     this.canvas.setPointerCapture(e.pointerId);
     if (pan) {
       this.action = { kind: "pan", from: this.at(e) };

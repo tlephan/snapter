@@ -687,6 +687,13 @@ export class App {
     document.addEventListener("contextmenu", (e) => {
       if (!isTyping(e.target)) e.preventDefault();
     });
+    // Ctrl+R and F5 would load the page again, in the middle of a drawing or a text. On the way down,
+    // because the text box and the dialog keep their keys to themselves.
+    const keepPage = (e: KeyboardEvent) => {
+      const isReload = e.key === "F5" || (e.ctrlKey && (e.code === "KeyR" || e.key.toLowerCase() === "r"));
+      if (isReload) e.preventDefault();
+    };
+    document.addEventListener("keydown", keepPage, { capture: true });
     document.addEventListener("keydown", (e) => this.onKey(e));
     document.addEventListener("keyup", (e) => {
       if (e.code === "Space") this.editor.setSpace(false);
@@ -708,8 +715,6 @@ export class App {
   /* ---------------------------------------------------------------- keys */
 
   private onKey(e: KeyboardEvent): void {
-    // Ctrl+R and F5 would load the page again, in the middle of a drawing.
-    if (e.key === "F5" || (e.ctrlKey && e.code === "KeyR")) e.preventDefault();
     if (this.dialog.isOpen || isTyping(e.target)) return;
     if (this.onCommandKey(e) || this.onPlainKey(e)) e.preventDefault();
   }

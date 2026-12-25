@@ -138,6 +138,14 @@ it("goes along the row with the arrow keys, and deletes with Delete", () => {
   expect(events.onDelete).toHaveBeenLastCalledWith("c1");
 });
 
+it("deletes only one while Delete is held down", () => {
+  strip.fill(all(), 60);
+  shot("c5").querySelector<HTMLElement>(".shot-open")!.focus();
+  send(document.activeElement!, "keydown", { key: "Delete" });
+  expect(send(document.activeElement!, "keydown", { key: "Delete", repeat: true })).toBe(true);
+  expect(events.onDelete.mock.calls).toEqual([["c5"]]);
+});
+
 it("goes along a column with the up and down keys, too", () => {
   strip.fill(all(), 60);
   const press = (key: string) => {

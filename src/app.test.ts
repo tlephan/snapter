@@ -846,10 +846,39 @@ describe("the keyboard", () => {
     expect((await key({ key: "z", ctrlKey: true, altKey: true })).defaultPrevented).toBe(false);
   });
 
+  it("is for the picture after it was drawn on, not for what was clicked before", async () => {
+    await start();
+    const open = document.querySelector<HTMLElement>('[data-id="c2"] .shot-open')!;
+    open.focus();
+    open.click();
+    await settle();
+    await key({ key: "r" }, document.activeElement!);
+    await drag(100, 100, 150, 150);
+    expect(byId("panel-title").textContent).toBe("Box");
+    await key({ key: "Delete" }, document.activeElement!);
+    expect(called("delete_capture")).toHaveLength(0);
+    expect(shots()).toEqual(["c3", "c2", "c1"]);
+    await pause();
+    expect(JSON.parse((called("save_edits").at(-1)!.args as { json: string }).json).items).toEqual([]);
+
+    const crop = byId("tools").querySelector<HTMLElement>('[data-tool="crop"]')!;
+    crop.focus();
+    crop.click();
+    await drag(0, 0, 100, 50);
+    await key({ key: "Enter" }, document.activeElement!);
+    expect(tool(), "the crop is done").toBe("select");
+    await pause();
+    expect(JSON.parse((called("save_edits").at(-1)!.args as { json: string }).json).crop).toMatchObject({ x: 100, y: 50 });
+  });
+
   it("never loads the page again", async () => {
     await start();
     expect((await key({ key: "F5" })).defaultPrevented).toBe(true);
     expect((await key({ key: "r", code: "KeyR", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect((await key({ key: "r", code: "KeyO", ctrlKey: true })).defaultPrevented, "another layout").toBe(true);
+    // The text box keeps its keys to itself.
+    expect((await key({ key: "F5" }, byId("text-box"))).defaultPrevented, "typing").toBe(true);
+    expect((await key({ key: "r", code: "KeyR", ctrlKey: true }, byId("text-box"))).defaultPrevented, "typing").toBe(true);
     expect((await key({ key: "a" }, byId("text-box"))).defaultPrevented, "typing").toBe(false);
   });
 

@@ -121,6 +121,17 @@ describe("without a capture", () => {
 describe("drawing", () => {
   beforeEach(() => open());
 
+  it("takes the keys from what was clicked before", () => {
+    byId("btn-copy").focus();
+    pointer("pointerdown", 10, 20);
+    expect(document.activeElement).toBe(canvas);
+    pointer("pointerup", 10, 20);
+    byId("btn-copy").focus();
+    editor.addPicture("picture-1.png", bitmap(9, 9));
+    expect(document.activeElement, "Delete is for the picture").toBe(canvas);
+  });
+
+
   it("adds what is dragged, selects it, and can undo it", () => {
     editor.setTool("rect");
     pointer("pointerdown", 10, 20);
