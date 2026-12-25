@@ -6,7 +6,7 @@ A fast, 100% local screenshot app for Windows and macOS. Press a key, drag over 
 
 ![Snapter with a capture open: an arrow, a box, a callout, a highlight and blurred email addresses drawn on it](./docs/screenshot.png)
 
-Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipboard and the files are native Rust; the editor is a dependency-free TypeScript page (about 28 KB of script gzipped).
+Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipboard and the files are native Rust; the editor is a dependency-free TypeScript page.
 
 The macOS version is new and gets its features step by step. This page describes Windows; [On a Mac](#on-a-mac) says what is different there.
 
