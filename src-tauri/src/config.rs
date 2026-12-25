@@ -244,7 +244,11 @@ mod tests {
         .sanitized();
         assert_eq!(s.theme, "system");
         assert_eq!(s.captures_position, "left");
-        assert_eq!(s.capture_shortcut, "PrintScreen", "no modifier");
+        assert_eq!(
+            s.capture_shortcut,
+            shortcuts::CAPTURE_DEFAULTS[0],
+            "no modifier"
+        );
         assert_eq!(s.screen_shortcut, "", "off stays off");
         assert!(s.auto_copy, "a capture must go somewhere");
 
@@ -258,8 +262,11 @@ mod tests {
         assert_eq!(same.repeat_shortcut, "", "one combination can't do both");
 
         // Someone had the keys that recording was given later. Theirs stay as they are.
-        let before: Settings =
-            serde_json::from_str(r#"{"screenShortcut":"Ctrl+Shift+PrintScreen"}"#).unwrap();
+        let json = format!(
+            r#"{{"screenShortcut":"{}"}}"#,
+            shortcuts::RECORD_DEFAULTS[0]
+        );
+        let before: Settings = serde_json::from_str(&json).unwrap();
         let before = before.sanitized();
         assert_eq!(before.screen_shortcut, shortcuts::RECORD_DEFAULTS[0]);
         assert_eq!(before.record_shortcut, "");
