@@ -14,6 +14,7 @@ use super::{pipe, receive, send, user_path, Listed, Picture, Refusal, Reply, Req
 use super::{FIT, MAX_LIST};
 use crate::capture;
 use crate::error::{AppError, AppResult};
+use crate::library::CaptureInfo;
 use crate::pixels::Pixels;
 use crate::AppState;
 
@@ -130,16 +131,16 @@ fn check_access(state: &AppState) -> Result<(), Refusal> {
     }
 }
 
-/// The id of the newest capture.
+/// The id of the newest capture. Recordings are no pictures, so agents don't get them.
 fn newest(state: &AppState) -> Result<String, Refusal> {
-    let newest = state.library.list(None, 1)?.pop();
+    let newest = state.library.list_pictures(1)?.pop();
     newest
         .map(|info| info.id)
         .ok_or_else(|| Refusal::failed("There are no captures yet."))
 }
 
 fn list(state: &AppState, limit: usize, titles: bool) -> AppResult<Vec<Listed>> {
-    let captures = state.library.list(None, limit.clamp(1, MAX_LIST))?;
+    let captures = state.library.list_pictures(limit.clamp(1, MAX_LIST))?;
     Ok(captures
         .into_iter()
         .map(|info| Listed {
@@ -157,11 +158,20 @@ fn list(state: &AppState, limit: usize, titles: bool) -> AppResult<Vec<Listed>> 
 /// A capture with everything the user drew on it.
 fn finished(app: &AppHandle, id: &str, full: bool) -> AppResult<Answer> {
     let state = app.state::<AppState>();
-    let info = state.library.info(id)?;
+    let info = a_picture(state.library.info(id)?)?;
     let _turn = state.drawings.turn();
     let image = draw(app, id)?;
     log::info!("the capture {id} goes to snapter-cli");
     picture(id, info.created, &image, full)
+}
+
+fn a_picture(info: CaptureInfo) -> AppResult<CaptureInfo> {
+    if info.duration.is_some() {
+        return Err(AppError::Unavailable(
+            "This is a recording. Only pictures can be read this way.".into(),
+        ));
+    }
+    Ok(info)
 }
 
 fn picture(id: &str, created: i64, image: &Pixels, full: bool) -> AppResult<Answer> {
@@ -286,6 +296,7 @@ impl Drawings {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::library::Kind;
     use crate::testing::TestApp;
 
     fn image(width: u32, height: u32) -> Pixels {
@@ -360,15 +371,16 @@ mod tests {
         );
         assert_eq!(list(&app, 5, true).unwrap(), []);
 
-        let add = |title: &str, canvas| {
-            let (info, pixels) = capture::add(&app, image(2, 1), title, canvas, false).unwrap();
+        let add = |title: &str, kind| {
+            let (info, pixels) = capture::add(&app, image(2, 1), title, kind, false).unwrap();
             capture::store_quietly(&app, &info.id, &pixels).unwrap();
             // Ids are times in milliseconds. The next one is to be newer.
             std::thread::sleep(Duration::from_millis(3));
             info.id
         };
-        let first = add("Inbox", false);
-        let second = add("", true);
+        let first = add("Inbox", Kind::Picture);
+        let second = add("", Kind::Canvas);
+        let recording = add("", Kind::Recording);
         app.library
             .write_edits(&first, r#"{"items":[{"type":"arrow"}]}"#)
             .unwrap();
@@ -390,6 +402,11 @@ mod tests {
         assert_eq!(titles[1].title.as_deref(), Some("Inbox"));
         // At least one, whatever was asked for.
         assert_eq!(list(&app, 0, false).unwrap().len(), 1);
+
+        // The recording is the newest, but not a picture.
+        let recording = app.library.info(&recording).unwrap();
+        assert!(a_picture(recording).is_err());
+        assert!(a_picture(app.library.info(&first).unwrap()).is_ok());
     }
 
     /// Sends `request` through a real pipe, answered by `answer`. Returns all that came back.

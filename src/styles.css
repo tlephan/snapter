@@ -458,6 +458,13 @@ input[type="range"] {
   border-left: 1px solid color-mix(in srgb, var(--accent-fg), transparent 70%);
   border-radius: 0 6px 6px 0;
 }
+#btn-record .icon {
+  color: var(--danger);
+}
+#btn-record.recording {
+  background: color-mix(in srgb, var(--danger), transparent 88%);
+  color: var(--danger);
+}
 .tools {
   display: flex;
   flex: 1;
@@ -561,6 +568,97 @@ input[type="range"] {
   margin-top: 14px;
 }
 
+/* over the canvas, which is empty then */
+.player {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.player video {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  padding: 16px 16px 8px;
+  object-fit: contain;
+}
+.player-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+#time {
+  min-width: 96px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+/* the custom properties are places on it, in percent (player.ts) */
+.timeline {
+  --at: 0%;
+  --from: 0%;
+  --to: 100%;
+  position: relative;
+  flex: 1;
+  height: 34px;
+  margin: 0 12px;
+  touch-action: none;
+  cursor: pointer;
+}
+.timeline-track {
+  position: absolute;
+  inset: 5px 0;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--press);
+}
+.timeline-range {
+  position: absolute;
+  inset: 0 calc(100% - var(--to)) 0 var(--from);
+  background: color-mix(in srgb, var(--accent), transparent 62%);
+}
+#timeline-cuts i {
+  position: absolute;
+  inset-block: 0;
+  background: repeating-linear-gradient(135deg, var(--stage) 0 4px, var(--border-strong) 4px 6px);
+}
+.timeline-edge {
+  position: absolute;
+  inset-block: 2px;
+  left: var(--from);
+  width: 10px;
+  margin-left: -10px;
+  border-radius: 4px 0 0 4px;
+  background: var(--accent);
+  cursor: ew-resize;
+}
+.timeline-edge[data-edge="to"] {
+  left: var(--to);
+  margin-left: 0;
+  border-radius: 0 4px 4px 0;
+}
+/* a line to hold on to */
+.timeline-edge::after {
+  content: "";
+  position: absolute;
+  inset: 9px 4px;
+  border-radius: 1px;
+  background: var(--accent-fg);
+}
+.timeline-at {
+  position: absolute;
+  inset-block: 0;
+  left: var(--at);
+  width: 2px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--surface);
+  pointer-events: none;
+}
+
 .panel {
   flex: none;
   width: 192px;
@@ -585,6 +683,16 @@ input[type="range"] {
 }
 #panel-hint {
   margin-top: -9px;
+}
+#panel-recording {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 14px;
+}
+#part-length {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .panel .seg button {
   flex: 1;
@@ -707,6 +815,21 @@ input[type="range"] {
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.shot-length {
+  position: absolute;
+  bottom: 20px;
+  right: 4px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
 }
 .shot-delete {
   position: absolute;

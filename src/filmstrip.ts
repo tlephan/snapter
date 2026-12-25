@@ -1,9 +1,9 @@
-// The captures along the bottom or on the left, newest first. "All captures" shows them over the
+// The captures on the left or along the bottom, newest first. "All captures" shows them over the
 // whole window.
 
 import { previewUrl } from "./api";
 import { icon } from "./icons";
-import { shortDate } from "./time";
+import { duration, shortDate } from "./time";
 import type { CaptureInfo } from "./types";
 
 export interface FilmstripEvents {
@@ -124,7 +124,8 @@ export class Filmstrip {
     el.dataset.id = capture.id;
     el.setAttribute("role", "listitem");
     const when = shortDate(capture.created);
-    const name = capture.title || (capture.canvas ? "Canvas" : `${capture.width} × ${capture.height}`);
+    const kind = capture.duration !== null ? "Recording" : capture.canvas ? "Canvas" : `${capture.width} × ${capture.height}`;
+    const name = capture.title || kind;
 
     const open = document.createElement("button");
     open.type = "button";
@@ -142,6 +143,14 @@ export class Filmstrip {
     caption.className = "shot-caption";
     caption.textContent = when;
     open.append(image, caption);
+    if (capture.duration !== null) {
+      const length = document.createElement("span");
+      length.className = "shot-length";
+      length.innerHTML = icon("play", 8);
+      length.append(duration(capture.duration));
+      open.append(length);
+      open.setAttribute("aria-label", `Recording: ${name}, ${duration(capture.duration)}, ${when}`);
+    }
 
     const remove = document.createElement("button");
     remove.type = "button";

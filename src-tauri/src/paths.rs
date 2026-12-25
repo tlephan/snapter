@@ -152,6 +152,22 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
     result
 }
 
+/// The same for a copy of another file, which may be too large for the memory.
+pub fn copy_atomic(from: &Path, to: &Path) -> io::Result<()> {
+    let mut source = fs::File::open(from)?;
+    let (tmp, mut file) = create_beside(to)?;
+    let result = io::copy(&mut source, &mut file)
+        .and_then(|_| file.sync_all())
+        .and_then(|()| {
+            drop(file);
+            rename_patiently(&tmp, to)
+        });
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    result
+}
+
 /// A new file in the folder of `path`, with a name of its own. Two threads, or two programs, may
 /// write the same file at once: sharing one, they would mix their contents. It also never takes
 /// the place of a file of the user's.

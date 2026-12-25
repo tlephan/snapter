@@ -3,6 +3,16 @@ import { dashesAlong, type LineStyle } from "./model";
 // Minimal inline stroke icons (24x24 grid), rendered with currentColor.
 const PATHS = {
   camera: '<path d="M4 8V6a2 2 0 0 1 2-2h2M16 4h2a2 2 0 0 1 2 2v2M20 16v2a2 2 0 0 1-2 2h-2M8 20H6a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3.2"/>',
+  record: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.600" fill="currentColor"/>',
+  stop: '<circle cx="12" cy="12" r="9"/><rect x="9" y="9" width="6" height="6" rx="0.500" fill="currentColor"/>',
+  play: '<path d="M7 4.500v15l12-7.500z" fill="currentColor"/>',
+  pause: '<path d="M8.500 5v14M15.500 5v14" stroke-width="3.500"/>',
+  sound: '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="M15.500 9a4 4 0 0 1 0 6M18 6.500a8 8 0 0 1 0 11"/>',
+  muted: '<path d="M4 9.500v5h3.500L12 18.500v-13L7.500 9.500z"/><path d="m16 9.500 5 5M21 9.500l-5 5"/>',
+  start: '<path d="M6 4v16M20 12H10M14 8l-4 4 4 4"/>',
+  end: '<path d="M18 4v16M4 12h10M10 8l4 4-4 4"/>',
+  scissors: '<circle cx="6" cy="6.500" r="2.500"/><circle cx="6" cy="17.500" r="2.500"/><path d="M8.200 8 20 17M8.200 16 20 7"/>',
+  keep: '<path d="M8 5H5v14h3M16 5h3v14h-3M9 12h6"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   cursor: '<path d="m5 3 14 8-6 2-3 6z"/>',
   arrow: '<path d="M5 19 19 5M10 5h9v9"/>',

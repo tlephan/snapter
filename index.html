@@ -13,6 +13,7 @@
           <button id="btn-capture" class="btn primary" type="button" data-icon="camera"><span>Capture</span></button>
           <button id="btn-capture-menu" class="btn primary" type="button" data-icon="chevron" popovertarget="capture-menu" aria-label="More ways to capture" title="More ways to capture"></button>
         </div>
+        <button id="btn-record" class="btn quiet" type="button"></button>
         <button id="btn-canvas" class="btn quiet" type="button" data-icon="canvas" title="New blank canvas (Ctrl+N)"><span>Canvas</span></button>
         <div id="tools" class="tools" role="toolbar" aria-label="Drawing tools"></div>
         <div class="actions">
@@ -34,12 +35,30 @@
             <button id="btn-crop-cancel" class="btn" type="button">Cancel</button>
             <button id="btn-crop-apply" class="btn primary" type="button">Crop</button>
           </div>
+          <div id="player" class="player" hidden>
+            <video id="video" crossorigin="anonymous" preload="auto" disablepictureinpicture aria-label="The open recording"></video>
+            <div class="player-bar">
+              <button id="btn-play" class="btn icon-btn" type="button"></button>
+              <button id="btn-mute" class="btn icon-btn" type="button"></button>
+              <div id="timeline" class="timeline" tabindex="0" role="slider" aria-label="Time" aria-valuemin="0">
+                <div class="timeline-track">
+                  <div class="timeline-range"></div>
+                  <div id="timeline-cuts"></div>
+                </div>
+                <div class="timeline-edge" data-edge="from" title="Start of the selected part. Drag it."></div>
+                <div class="timeline-edge" data-edge="to" title="End of the selected part. Drag it."></div>
+                <div class="timeline-at"></div>
+              </div>
+              <output id="time" class="small"></output>
+            </div>
+          </div>
           <div id="empty" class="empty" hidden>
             <h1>Take your first capture</h1>
             <p id="empty-shortcut">Press <kbd id="empty-key"></kbd> in any app.</p>
             <p class="muted">Drag to take an area, click to take a window, or press Enter for the whole screen.</p>
             <div class="row">
               <button id="btn-empty-capture" class="btn primary" type="button" data-icon="camera">Capture now</button>
+              <button id="btn-empty-record" class="btn" type="button" data-icon="record">Record a video</button>
               <button id="btn-empty-open" class="btn" type="button" data-icon="image">Open a picture…</button>
             </div>
           </div>
@@ -85,6 +104,19 @@
             <p id="info-details" class="muted small"></p>
             <p id="info-hint" class="muted small"></p>
           </div>
+          <div id="panel-recording" hidden>
+            <div class="field">
+              <span class="label" id="part-label">Selected part<output id="part-length"></output></span>
+              <div class="item-actions" role="group" aria-labelledby="part-label">
+                <button id="btn-part-start" class="btn" type="button" data-icon="start" title="Start the part here (I)">Start here</button>
+                <button id="btn-part-end" class="btn" type="button" data-icon="end" title="End the part here (O)">End here</button>
+                <button id="btn-cut-out" class="btn" type="button" data-icon="scissors" title="Leave this part out (Delete)">Cut out</button>
+                <button id="btn-keep-only" class="btn" type="button" data-icon="keep" title="Leave everything else out">Keep only</button>
+              </div>
+            </div>
+            <button id="btn-restore" class="btn" type="button">Restore what is cut out</button>
+            <button id="btn-frame" class="btn" type="button" data-icon="image" title="Opens what the video shows now as a new capture">Picture of this frame</button>
+          </div>
         </aside>
       </main>
 
@@ -113,6 +145,7 @@
       <button type="button" role="menuitem" data-mode="area" data-delay="5"><span>In 5 seconds</span></button>
       <button type="button" role="menuitem" data-mode="area" data-delay="10"><span>In 10 seconds</span></button>
       <hr />
+      <button type="button" role="menuitem" id="menu-record"><span>Record a video</span><kbd data-shortcut="recordShortcut"></kbd></button>
       <button type="button" role="menuitem" id="menu-canvas"><span>New blank canvas</span><kbd>Ctrl+N</kbd></button>
       <button type="button" role="menuitem" id="menu-open"><span>Open a picture…</span><kbd>Ctrl+O</kbd></button>
       <button type="button" role="menuitem" id="menu-paste"><span>Paste a picture</span><kbd>Ctrl+V</kbd></button>
@@ -149,6 +182,13 @@
               <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to capture the same area again"></button>
             </div>
           </div>
+          <div class="field shortcut-field" data-setting="recordShortcut">
+            <span class="label">Start or stop a recording</span>
+            <div class="row">
+              <button class="btn shortcut-key" type="button" aria-label="Shortcut to start or stop a recording"></button>
+              <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to start or stop a recording"></button>
+            </div>
+          </div>
           <p id="shortcut-note" class="note" role="status" hidden></p>
           <p id="snipping-note" class="note" hidden>
             Windows opens its Snipping Tool with Print Screen. To use the key here, turn that off in
@@ -170,6 +210,22 @@
           <label class="toggle">
             <span>Include the mouse pointer</span>
             <input type="checkbox" data-setting="includePointer" /><i aria-hidden="true"></i>
+          </label>
+        </section>
+
+        <section>
+          <h3>In a recording</h3>
+          <label class="toggle">
+            <span>Computer sound<small>Everything the computer plays, also from other apps.</small></span>
+            <input type="checkbox" data-setting="recordSound" /><i aria-hidden="true"></i>
+          </label>
+          <label class="toggle">
+            <span>Microphone</span>
+            <input type="checkbox" data-setting="recordMicrophone" /><i aria-hidden="true"></i>
+          </label>
+          <label class="toggle">
+            <span>Mouse pointer</span>
+            <input type="checkbox" data-setting="recordPointer" /><i aria-hidden="true"></i>
           </label>
         </section>
 
@@ -211,7 +267,7 @@
 
         <section>
           <h3>Your captures</h3>
-          <p class="muted small">100% local. Every capture is kept on this computer, with the original picture, until you delete it.</p>
+          <p class="muted small">100% local. Every capture and recording is kept on this computer, with the original picture or video, until you delete it.</p>
           <code id="data-dir" class="path"></code>
           <button id="btn-open-dir" class="btn" type="button" data-icon="folder">Open folder</button>
         </section>

@@ -21,9 +21,10 @@ use crate::capture::{self, Mode};
 use crate::clipboard;
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
-use crate::library::CaptureInfo;
-use crate::paths::write_atomic;
+use crate::library::{CaptureInfo, Kind};
+use crate::paths::{copy_atomic, write_atomic};
 use crate::pixels::Pixels;
+use crate::record;
 use crate::save_dialog;
 use crate::shortcuts;
 use crate::tray;
@@ -134,6 +135,12 @@ pub fn capture(app: AppHandle, mode: Mode, delay_seconds: u64) {
     capture::start(&app, capture::Request::from_app(mode, delay));
 }
 
+/// Starts a recording from the app's window, which hides first, or ends the one there is.
+#[tauri::command]
+pub fn record_video(app: AppHandle) {
+    record::toggle(&app, true);
+}
+
 #[tauri::command]
 pub async fn list_captures(app: AppHandle, before: String) -> AppResult<Vec<CaptureInfo>> {
     blocking(&app, move |state| state.library.list(Some(&before), PAGE)).await
@@ -202,7 +209,7 @@ pub async fn delete_capture(app: AppHandle, id: String) -> AppResult<()> {
 pub async fn import_image(app: AppHandle, request: Request<'_>) -> AppResult<CaptureInfo> {
     let image = image_of(&request)?;
     blocking(&app, move |state| {
-        let (info, image) = capture::add(state, image, "", false, true)?;
+        let (info, image) = capture::add(state, image, "", Kind::Picture, true)?;
         capture::store_quietly(state, &info.id, &image)?;
         Ok(info)
     })
@@ -219,7 +226,7 @@ pub async fn new_canvas(app: AppHandle) -> AppResult<CaptureInfo> {
             height,
             vec![255; width as usize * height as usize * 4],
         )?;
-        let (info, image) = capture::add(state, white, "", true, true)?;
+        let (info, image) = capture::add(state, white, "", Kind::Canvas, true)?;
         capture::store_quietly(state, &info.id, &image)?;
         Ok(info)
     })
@@ -263,23 +270,87 @@ pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<()> {
 pub async fn save_image(app: AppHandle, request: Request<'_>) -> AppResult<Option<String>> {
     let image = image_of(&request)?;
     let id = header(request.headers(), "x-id")?.to_owned();
-    let owner = app
-        .get_webview_window(MAIN_WINDOW)
-        .and_then(|window| window.hwnd().ok())
-        .map(|hwnd| hwnd.0 as isize);
-    let pictures = app.path().picture_dir().ok();
+    let dialog = Dialog::over(&app, save_dialog::File::Image);
     blocking(&app, move |state| {
-        let folder = state.config.snapshot().save_folder.or(pictures);
-        let name = suggested_name(state, &id);
-        let Some(path) = save_dialog::ask(owner, folder.as_deref(), &name)? else {
+        dialog.save(state, &id, |path| {
+            let file = if is_jpeg(path) {
+                image.to_jpeg(JPEG_QUALITY)?
+            } else {
+                image.to_png()?
+            };
+            Ok(write_atomic(path, &file)?)
+        })
+    })
+    .await
+}
+
+/// Asks where to save a recording and saves it there as MP4. `keep` are the parts that aren't cut
+/// out, in milliseconds; without any, all of it is. Returns the file's name, or None if the user
+/// canceled.
+#[tauri::command]
+pub async fn save_recording(
+    app: AppHandle,
+    id: String,
+    keep: Vec<(f64, f64)>,
+) -> AppResult<Option<String>> {
+    let dialog = Dialog::over(&app, save_dialog::File::Video);
+    let handle = app.clone();
+    blocking(&app, move |state| {
+        dialog.save(state, &id, |path| {
+            let file = record::finished_file(&handle, &id, &keep)?;
+            Ok(copy_atomic(&file, path)?)
+        })
+    })
+    .await
+}
+
+/// Puts a recording on the clipboard, as a file.
+#[tauri::command]
+pub async fn copy_recording(app: AppHandle, id: String, keep: Vec<(f64, f64)>) -> AppResult<()> {
+    let handle = app.clone();
+    blocking(&app, move |_| {
+        clipboard::copy_file(&record::finished_file(&handle, &id, &keep)?)
+    })
+    .await
+}
+
+/// The *Save as* dialog over the app's window.
+struct Dialog {
+    file: save_dialog::File,
+    owner: Option<isize>,
+    /// Where to start if nothing was saved yet.
+    folder: Option<PathBuf>,
+}
+
+impl Dialog {
+    fn over(app: &AppHandle, file: save_dialog::File) -> Self {
+        let path = app.path();
+        Self {
+            file,
+            owner: app
+                .get_webview_window(MAIN_WINDOW)
+                .and_then(|window| window.hwnd().ok())
+                .map(|hwnd| hwnd.0 as isize),
+            folder: match file {
+                save_dialog::File::Image => path.picture_dir().ok(),
+                save_dialog::File::Video => path.video_dir().ok(),
+            },
+        }
+    }
+
+    /// Asks where, has `write` make the file, and remembers the place.
+    fn save(
+        self,
+        state: &AppState,
+        id: &str,
+        write: impl FnOnce(&Path) -> AppResult<()>,
+    ) -> AppResult<Option<String>> {
+        let folder = state.config.snapshot().save_folder.or(self.folder);
+        let name = suggested_name(state, id);
+        let Some(path) = save_dialog::ask(self.file, self.owner, folder.as_deref(), &name)? else {
             return Ok(None);
         };
-        let file = if is_jpeg(&path) {
-            image.to_jpeg(JPEG_QUALITY)?
-        } else {
-            image.to_png()?
-        };
-        write_atomic(&path, &file)?;
+        write(&path)?;
         state
             .config
             .update(|c| c.save_folder = path.parent().map(Path::to_path_buf));
@@ -292,8 +363,7 @@ pub async fn save_image(app: AppHandle, request: Request<'_>) -> AppResult<Optio
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(path);
         Ok(shown)
-    })
-    .await
+    }
 }
 
 fn is_jpeg(path: &Path) -> bool {
@@ -311,10 +381,10 @@ fn suggested_name(state: &AppState, id: &str) -> String {
     if !title.is_empty() {
         return title;
     }
-    let kind = if info.as_ref().is_some_and(|info| info.canvas) {
-        "Canvas"
-    } else {
-        "Capture"
+    let kind = match &info {
+        Some(info) if info.canvas => "Canvas",
+        Some(info) if info.duration.is_some() => "Recording",
+        _ => "Capture",
     };
     let when = info
         .and_then(|info| chrono::DateTime::from_timestamp_millis(info.created))
@@ -422,6 +492,7 @@ fn apply_settings(
     if applied.capture_shortcut != previous.capture_shortcut
         || applied.screen_shortcut != previous.screen_shortcut
         || applied.repeat_shortcut != previous.repeat_shortcut
+        || applied.record_shortcut != previous.record_shortcut
     {
         apply_shortcuts(app, state, &previous, &mut applied);
     }
@@ -452,6 +523,7 @@ fn keep_previous(previous: &Settings, applied: &mut Settings, unavailable: &[Str
         (&mut applied.capture_shortcut, &previous.capture_shortcut),
         (&mut applied.screen_shortcut, &previous.screen_shortcut),
         (&mut applied.repeat_shortcut, &previous.repeat_shortcut),
+        (&mut applied.record_shortcut, &previous.record_shortcut),
     ] {
         if shortcut != before && unavailable.contains(shortcut) {
             shortcut.clone_from(before);
@@ -631,11 +703,11 @@ mod tests {
     #[test]
     fn a_saved_file_is_named_after_the_window_or_the_time() {
         let app = TestApp::new("name");
-        let add = |title, canvas| {
-            let (info, _) = capture::add(&app, image(), title, canvas, false).unwrap();
+        let add = |title, kind| {
+            let (info, _) = capture::add(&app, image(), title, kind, false).unwrap();
             suggested_name(&app, &info.id)
         };
-        assert_eq!(add("Report: Q4", false), "Report Q4");
+        assert_eq!(add("Report: Q4", Kind::Picture), "Report Q4");
         let is_time = |name: &str, kind: &str| {
             name.strip_prefix(kind).is_some_and(|time| {
                 chrono::NaiveDateTime::parse_from_str(time, " %Y-%m-%d %H%M%S").is_ok()
@@ -643,9 +715,10 @@ mod tests {
         };
         // Nothing is left of a title of only dots.
         for (name, kind) in [
-            (add("", false), "Capture"),
-            (add("...", false), "Capture"),
-            (add("", true), "Canvas"),
+            (add("", Kind::Picture), "Capture"),
+            (add("...", Kind::Picture), "Capture"),
+            (add("", Kind::Canvas), "Canvas"),
+            (add("", Kind::Recording), "Recording"),
             // It was deleted meanwhile.
             (suggested_name(&app, "20261224-153001-000"), "Capture"),
         ] {
@@ -659,6 +732,7 @@ mod tests {
             capture_shortcut: capture.into(),
             screen_shortcut: screen.into(),
             repeat_shortcut: String::new(),
+            record_shortcut: String::new(),
             ..Default::default()
         };
         let shown = |s: &Settings| (s.capture_shortcut.clone(), s.screen_shortcut.clone());

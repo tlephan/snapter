@@ -20,6 +20,8 @@ pub enum Command {
     },
     /// Take a capture, starting the app hidden if it isn't running.
     Capture(Mode),
+    /// Start a recording, or end the one there is.
+    Record,
     Help,
     Version,
 }
@@ -50,6 +52,7 @@ where
             Some("--capture") => command = Command::Capture(Mode::Area),
             Some("--screen") => command = Command::Capture(Mode::Screen),
             Some("--repeat") => command = Command::Capture(Mode::Repeat),
+            Some("--record") => command = Command::Record,
             Some(MINIMIZED_FLAG) => {
                 if let Command::Open { minimized } = &mut command {
                     *minimized = true;
@@ -77,7 +80,7 @@ pub fn help(data_dir: Option<&Path>) -> String {
     format!(
         "\
 {APP_NAME} {VERSION}
-Screenshots with a simple editor. Fast, local and private.
+Screenshots and screen recordings with a simple editor. Fast, local and private.
 
 Usage: snapter [options]
 
@@ -87,6 +90,7 @@ Options:
       --capture    Pick an area, a window or a screen to capture
       --screen     Capture the whole screen the pointer is on
       --repeat     Capture the same area as last time
+      --record     Record a video, or stop the recording
       --minimized  Start in the notification area without showing the window
   -h, --help       Print this help
   -v, --version    Print the version
@@ -125,6 +129,15 @@ mod tests {
                 Ok(Command::Capture(mode))
             );
         }
+    }
+
+    #[test]
+    fn records() {
+        assert_eq!(parse_strs(&["--record"]), Ok(Command::Record));
+        assert_eq!(
+            parse_strs(&["--minimized", "--record"]),
+            Ok(Command::Record)
+        );
     }
 
     #[test]

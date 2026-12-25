@@ -1,5 +1,5 @@
-//! System-wide shortcuts that start a capture, whatever app is in front. Each can be changed or
-//! turned off in Settings.
+//! System-wide shortcuts that start a capture or a recording, whatever app is in front. Each can be
+//! changed or turned off in Settings.
 //!
 //! A shortcut is stored as text such as `Super+Shift+KeyX`: modifiers, then the key's
 //! `KeyboardEvent.code`. That is what the UI records and what the plugin parses. An empty
@@ -14,6 +14,7 @@ use windows::Win32::System::Registry::{
 
 use crate::capture::{self, Mode};
 use crate::config::Settings;
+use crate::record;
 use crate::AppState;
 
 // The first ones are the defaults. The first start uses the first of each that no other app has
@@ -22,6 +23,11 @@ use crate::AppState;
 pub const CAPTURE_DEFAULTS: [&str; 3] = [PRINT_SCREEN, "Super+Shift+KeyX", "Ctrl+Shift+F9"];
 pub const SCREEN_DEFAULTS: [&str; 3] = ["Ctrl+PrintScreen", "Super+Shift+KeyF", "Ctrl+Shift+F10"];
 pub const REPEAT_DEFAULTS: [&str; 3] = ["Shift+PrintScreen", "Super+Shift+KeyE", "Ctrl+Shift+F11"];
+pub const RECORD_DEFAULTS: [&str; 3] = [
+    "Ctrl+Shift+PrintScreen",
+    "Super+Shift+KeyG",
+    "Ctrl+Shift+F12",
+];
 const PRINT_SCREEN: &str = "PrintScreen";
 
 /// `text` as a shortcut that can be used system-wide, or None. It needs Ctrl, Alt or the
@@ -48,6 +54,8 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
             let settings = state.config.snapshot().settings;
             if let Some(mode) = mode_of(&settings, shortcut) {
                 capture::start(app, capture::Request::now(mode));
+            } else if parse(&settings.record_shortcut) == Some(*shortcut) {
+                record::toggle(app, false);
             }
         })
         .build()
@@ -82,6 +90,7 @@ pub fn apply(app: &AppHandle, settings: &Settings) -> Vec<String> {
         &settings.capture_shortcut,
         &settings.screen_shortcut,
         &settings.repeat_shortcut,
+        &settings.record_shortcut,
     ] {
         let Some(shortcut) = parse(text) else {
             continue; // off
@@ -114,6 +123,7 @@ pub fn choose_free(app: &AppHandle, settings: &mut Settings) {
         (&mut settings.capture_shortcut, CAPTURE_DEFAULTS),
         (&mut settings.screen_shortcut, SCREEN_DEFAULTS),
         (&mut settings.repeat_shortcut, REPEAT_DEFAULTS),
+        (&mut settings.record_shortcut, RECORD_DEFAULTS),
     ] {
         *shortcut = first_free(&defaults, is_free).into();
     }
@@ -199,11 +209,16 @@ mod tests {
 
     #[test]
     fn every_default_works_and_none_is_used_twice() {
-        let all: Vec<_> = [CAPTURE_DEFAULTS, SCREEN_DEFAULTS, REPEAT_DEFAULTS]
-            .concat()
-            .into_iter()
-            .map(|text| parse(text).unwrap_or_else(|| panic!("{text}")))
-            .collect();
+        let all: Vec<_> = [
+            CAPTURE_DEFAULTS,
+            SCREEN_DEFAULTS,
+            REPEAT_DEFAULTS,
+            RECORD_DEFAULTS,
+        ]
+        .concat()
+        .into_iter()
+        .map(|text| parse(text).unwrap_or_else(|| panic!("{text}")))
+        .collect();
         for (i, shortcut) in all.iter().enumerate() {
             assert!(!all[..i].contains(shortcut), "{shortcut:?}");
         }
@@ -237,6 +252,8 @@ mod tests {
         let settings = Settings::default();
         let repeat = parse(REPEAT_DEFAULTS[0]).unwrap();
         assert_eq!(mode_of(&settings, &repeat), Some(Mode::Repeat));
+        let record = parse(RECORD_DEFAULTS[0]).unwrap();
+        assert_eq!(mode_of(&settings, &record), None, "that is no capture");
     }
 
     #[test]

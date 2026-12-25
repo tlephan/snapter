@@ -13,6 +13,8 @@ function sendImage<T>(command: string, image: Pixels, id = ""): Promise<T> {
 export const api = {
   bootstrap: () => invoke<Bootstrap>("bootstrap"),
   capture: (mode: CaptureMode, delaySeconds = 0) => invoke<void>("capture", { mode, delaySeconds }),
+  /** Starts a recording, or ends the one there is. */
+  recordVideo: () => invoke<void>("record_video"),
   listCaptures: (before: string) => invoke<CaptureInfo[]>("list_captures", { before }),
   /** With `peek`, the capture that is open stays the open one. */
   loadImage: async (id: string, peek = false): Promise<Pixels> => {
@@ -34,6 +36,9 @@ export const api = {
   },
   copyImage: (image: Pixels) => sendImage<void>("copy_image", image),
   saveImage: (id: string, image: Pixels) => sendImage<string | null>("save_image", image, id),
+  /** `keep` are the parts to save, in milliseconds. Without any, all of it is. */
+  copyRecording: (id: string, keep: [number, number][]) => invoke<void>("copy_recording", { id, keep }),
+  saveRecording: (id: string, keep: [number, number][]) => invoke<string | null>("save_recording", { id, keep }),
   showSavedFile: () => invoke<void>("show_saved_file"),
   openDataDir: () => invoke<void>("open_data_dir"),
   openKeyboardSettings: () => invoke<void>("open_keyboard_settings"),
@@ -55,6 +60,9 @@ export const api = {
 export function previewUrl(id: string, version: number): string {
   return `http://capture.localhost/${id}?v=${version}`;
 }
+
+/** Where a recording is served from (`video` in `lib.rs`). */
+export const videoUrl = (id: string): string => `http://capture.localhost/video/${id}`;
 
 /** Commands reject with the Rust error rendered as a string. */
 export function errorText(err: unknown): string {

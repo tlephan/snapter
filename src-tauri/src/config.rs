@@ -27,15 +27,22 @@ pub struct Settings {
     pub capture_shortcut: String,
     pub screen_shortcut: String,
     pub repeat_shortcut: String,
+    /// Starts and ends a recording.
+    pub record_shortcut: String,
     /// Show a new capture in the editor.
     pub open_editor: bool,
     /// Copy a new capture to the clipboard.
     pub auto_copy: bool,
     /// Draw the mouse pointer on captures.
     pub include_pointer: bool,
-    /// Show the captures beside the open one: along the bottom of the window, or on its left.
+    /// What is in a recording besides the picture: what the computer plays, the microphone, and
+    /// the mouse pointer. Also chosen on the recording bar.
+    pub record_sound: bool,
+    pub record_microphone: bool,
+    pub record_pointer: bool,
+    /// Show the captures beside the open one: on its left, or along the bottom of the window.
     pub show_captures: bool,
-    /// "bottom" | "left"
+    /// "left" | "bottom"
     pub captures_position: String,
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
@@ -51,11 +58,17 @@ impl Default for Settings {
             capture_shortcut: shortcuts::CAPTURE_DEFAULTS[0].into(),
             screen_shortcut: shortcuts::SCREEN_DEFAULTS[0].into(),
             repeat_shortcut: shortcuts::REPEAT_DEFAULTS[0].into(),
+            record_shortcut: shortcuts::RECORD_DEFAULTS[0].into(),
             open_editor: true,
             auto_copy: true,
             include_pointer: false,
+            record_sound: true,
+            // Nobody should be heard who didn't expect it.
+            record_microphone: false,
+            // A video usually shows how something is done.
+            record_pointer: true,
             show_captures: true,
-            captures_position: "bottom".into(),
+            captures_position: "left".into(),
             // The shortcuts work only while the app runs.
             close_to_tray: true,
             launch_at_startup: false,
@@ -69,14 +82,15 @@ impl Settings {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
         }
-        if !matches!(self.captures_position.as_str(), "bottom" | "left") {
-            self.captures_position = "bottom".into();
+        if !matches!(self.captures_position.as_str(), "left" | "bottom") {
+            self.captures_position = "left".into();
         }
         let mut used = Vec::new();
         for (shortcut, default) in [
             (&mut self.capture_shortcut, shortcuts::CAPTURE_DEFAULTS[0]),
             (&mut self.screen_shortcut, shortcuts::SCREEN_DEFAULTS[0]),
             (&mut self.repeat_shortcut, shortcuts::REPEAT_DEFAULTS[0]),
+            (&mut self.record_shortcut, shortcuts::RECORD_DEFAULTS[0]),
         ] {
             if !shortcut.is_empty() && shortcuts::parse(shortcut).is_none() {
                 *shortcut = default.into();
@@ -195,8 +209,10 @@ mod tests {
         assert_eq!(c.settings.theme, "dark");
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
-        assert_eq!(c.settings.captures_position, "bottom");
+        assert_eq!(c.settings.captures_position, "left");
         assert!(!c.settings.agent_access, "the user has to turn it on");
+        assert!(!c.settings.record_microphone, "and this, too");
+        assert!(c.settings.record_sound && c.settings.record_pointer);
         assert!(c.window.is_none() && c.last_area.is_none() && c.tools.is_null());
     }
 
@@ -213,7 +229,7 @@ mod tests {
         }
         .sanitized();
         assert_eq!(s.theme, "system");
-        assert_eq!(s.captures_position, "bottom");
+        assert_eq!(s.captures_position, "left");
         assert_eq!(s.capture_shortcut, "PrintScreen", "no modifier");
         assert_eq!(s.screen_shortcut, "", "off stays off");
         assert!(s.auto_copy, "a capture must go somewhere");
@@ -226,6 +242,13 @@ mod tests {
         .sanitized();
         assert_eq!(same.capture_shortcut, "Ctrl+Alt+KeyJ");
         assert_eq!(same.repeat_shortcut, "", "one combination can't do both");
+
+        // Someone had the keys that recording was given later. Theirs stay as they are.
+        let before: Settings =
+            serde_json::from_str(r#"{"screenShortcut":"Ctrl+Shift+PrintScreen"}"#).unwrap();
+        let before = before.sanitized();
+        assert_eq!(before.screen_shortcut, shortcuts::RECORD_DEFAULTS[0]);
+        assert_eq!(before.record_shortcut, "");
     }
 
     #[test]
@@ -274,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_known_positions_of_the_captures_stay() {
-        for position in ["bottom", "left"] {
+        for position in ["left", "bottom"] {
             let settings = Settings {
                 captures_position: position.into(),
                 ..Default::default()

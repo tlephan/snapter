@@ -1,6 +1,6 @@
 # Architecture
 
-Snapter is a screenshot app for Windows with a simple editor. One Rust process captures the screen, lets the user pick an area, and owns the files; a WebView2 page is the editor. This document explains how the pieces fit together, the main flows, and why some less obvious choices were made. For features, see [README.md](README.md). The structure follows Stickyboard, its sibling app.
+Snapter is a screenshot app for Windows with a simple editor, which also records videos. One Rust process captures and records the screen, lets the user pick an area, and owns the files; a WebView2 page is the editor. This document explains how the pieces fit together, the main flows, and why some less obvious choices were made. For features, see [README.md](README.md). The structure follows Stickyboard, its sibling app.
 
 ## Goals that shape the design
 
@@ -21,8 +21,9 @@ Snapter is a screenshot app for Windows with a simple editor. One Rust process c
 │  │ commands.rs ◄────────────────┼─────────────────┤ api.ts ◄── app.ts ── saver.ts    │ │
 │  │                              │   events        │              │                   │ │
 │  │ capture/  overlay, screens   ├────────────────►│ editor.ts ── render.ts, model.ts │ │
-│  │ pixels.rs, clipboard.rs      │ capture:// img  │ filmstrip.ts, settings.ts        │ │
-│  │ library.rs, config.rs        ├────────────────►│ previews (<img>)                 │ │
+│  │ record/   bar, video, sound  │                 │ player.ts ── cuts.ts             │ │
+│  │ pixels.rs, clipboard.rs      │   capture://    │ filmstrip.ts, settings.ts        │ │
+│  │ library.rs, config.rs        ├────────────────►│ previews (<img>), <video>        │ │
 │  │ shortcuts.rs, tray.rs        │                 └──────────────────────────────────┘ │
 │  └──────────────────────────────┘                                                      │
 └────────────────────────────────────────────────────────────────────────────────────────┘
@@ -36,13 +37,20 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 
 | Module | Responsibility |
 | --- | --- |
-| `lib.rs` | Entry point: parses the CLI, builds Tauri (plugins, commands, window events, the preview scheme, the navigation guard) and owns `AppState`. On exit it waits up to 10 s for writes in progress (`Writes`). |
+| `lib.rs` | Entry point: parses the CLI, builds Tauri (plugins, commands, window events, the scheme for previews and videos, the navigation guard) and owns `AppState`. On exit it waits up to 10 s for writes in progress (`Writes`). |
 | `capture/mod.rs` | One capture from start to end, on a thread of its own: hide the window, freeze the screens, pick, hand the pixels to the editor, then encode, copy and store. |
 | `capture/screen.rs` | `Snapshot`: a picture of the screens (one GDI `BitBlt`), the monitors and their scaling, and the open windows with their titles. |
 | `capture/select.rs` | What the pointer means while picking: window under it, drag, screen. Pure, with tests. |
 | `capture/overlay.rs` | The full-screen window that shows the frozen picture, the lit target, the magnifier and the hint. |
+| `record/mod.rs` | One recording from start to end: pick, the bar, the recorder, and what becomes of it. `Session` holds what the buttons do, apart from the windows, so it can be tested. |
+| `record/bar.rs` | The bar, the frame around the area and the countdown: plain Win32 windows that Windows leaves out of every picture of the screen. |
+| `record/recorder.rs`, `record/frames.rs` | The loop that writes 30 pictures a second, and where they come from: desktop duplication, or GDI where that doesn't work. |
+| `record/sound.rs` | What the computer plays and the microphone (WASAPI), put in place by the time it was heard, and mixed. |
+| `record/media.rs`, `record/nv12.rs` | MP4 files with Media Foundation; the pictures in the format that encoders take. |
+| `record/clock.rs`, `record/export.rs` | The time without the pauses; a recording without what was cut out, as a new file. |
+| `paint.rs` | Drawing with GDI, shared by the overlay and the bar. |
 | `pixels.rs` | An RGBA image: PNG and JPEG encoding, the clipboard bitmap (`CF_DIB`) and previews. |
-| `clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs). |
+| `clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). |
 | `library.rs` | The captures on disk, one folder each. Ids come from the page, so anything that isn't exactly an id is refused. |
 | `save_dialog.rs` | The Windows *Save as* dialog, and file names made from window titles. |
 | `commands.rs` | The IPC surface. Thin; anything that encodes, reads or writes runs on a blocking thread. |
@@ -64,10 +72,12 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `render.ts` | Draws a capture with its edits. The editor, the copied or saved picture and the previews all use it, so they are the same. |
 | `model.ts` | The document (`Doc`: items and crop) and its geometry: bounds, hit tests, handles, moving and resizing. Pure. |
 | `tools.ts` | The tools, their keys, and the style each was last used with. |
+| `player.ts` | The open recording: playing, the timeline, and selecting what to cut out. Plays it as it will be saved. |
+| `cuts.ts` | What is cut out of a recording, and what is left. Pure. |
 | `history.ts` | Undo and redo: a list of documents that share what didn't change. Quick changes of the same kind (dragging a slider) are one step. |
 | `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
 | `view.ts` | Zoom and position of the picture. |
-| `filmstrip.ts` | The captures along the bottom or on the left (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
+| `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
@@ -84,6 +94,21 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 5. Meanwhile the capture thread encodes the PNG, puts it on the clipboard, and writes `image.png` and `thumb.png`. `capture:stored` then tells the page, which loads the preview or shows what went wrong. Once `image.png` is there and the page has the pixels, `newest` lets go of them: the app is in the tray most of the time.
 
 All coordinates in `capture/` are physical pixels on the virtual desktop: the thread is per-monitor DPI aware, so screens with different scaling just work. They can be negative.
+
+### Recording a video
+
+1. The shortcut, the tray, `--record` or the *Record* button calls `record::toggle`. While there is a recording, the same call goes one step on instead: it starts, or it stops. `record` runs on a thread of its own, which owns the windows of the bar.
+2. The area is picked with the same overlay as a capture. It gets even sides, because the colors of a video have half its resolution, and it stays where it is on the screen: a window that moves away isn't followed.
+3. The bar shows. *Record* starts the recorder (another thread) and the countdown at once, so that the encoder and the sound devices are open when the countdown ends. `Session` tells the recorder what the user wants through `Line`, and the recorder looks at it for every picture.
+4. The recorder writes a picture for every thirtieth of a second. Desktop duplication only reports what changed; if nothing did, the same picture is written again, which costs almost nothing. It is made for a single, upright monitor, so for other areas GDI copies the screen. If the encoder can't keep up, pictures are left out: the time stays right.
+5. Sound comes in packets that Windows stamps with the time. It is mixed a quarter of a second later, when all of it is there, and goes to its place by that stamp, so it can't drift away from the picture. What the computer plays is moved 40 ms back: Windows hands it over before the speakers play it, and a picture on the screen is a moment old. During a pause, the clock (`Clock`) stands still and what is heard is left out.
+6. When it stops, the file is completed, and `thumb.png`, `info.json` and `image.png` (the first picture) are written. `image.png` comes last, because with it the recording is listed. Then it opens in the page like a capture (`capture:new`), and its file goes on the clipboard if the settings say so.
+
+A recording isn't lost when the app quits, Windows shuts down or the disk is nearly full: the file is completed first (`Writes`, `Session::end_now`). Only a crash or a power cut leaves a file that can't be played; its folder has no `image.png`, so it isn't listed.
+
+The MP4 is written by Media Foundation, which is part of Windows, with the encoder of the graphics card if it has one, or else Windows' own. Both are told not to build pictures on later ones: Windows' own would then start every video a picture late. Its libraries are loaded when they are needed (`media.rs` → `Api`): an N edition of Windows doesn't have them, and Snapter wouldn't start there if it were linked to them.
+
+The recorded file never changes. What is cut out is in `edits.json`, as `cuts` in milliseconds, and the page skips it while playing. *Copy* and *Save* send the parts to keep. Without cuts, that is the file itself. With cuts, `export.rs` decodes it and encodes the parts again, because a video can only be split without that every two seconds. The result is kept beside the recording as `… (cut).mp4`, since what is on the clipboard is only a path.
 
 ### Editing
 
@@ -107,7 +132,7 @@ The pipe's name comes from the data folder, so a test instance with its own `SNA
 
 ### Close and quit
 
-The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then waits for captures that are still being written.
+The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then ends a recording in progress, and waits for captures and recordings that are still being written. When the window hides to the tray, `app:hidden` tells the page, so that no video plays on: a webview doesn't notice.
 
 ### Shortcuts
 
@@ -117,7 +142,8 @@ On the first start `choose_free` takes the first default that can be registered.
 
 - **Images are raw bytes**, with their size in `x-width` and `x-height` headers. As JSON they would be several times larger. `load_image` answers with the width and height as two 32-bit numbers, then RGBA.
 - **Previews** are ordinary images from the app's own scheme, `http://capture.localhost/<id>?v=<n>`, answered by `lib.rs` → `preview`. `v` changes when the preview does.
-- **Events** from Rust: `capture:new`, `capture:stored`, `agent:draw`, `app:quit-requested`.
+- **Recordings** come from `http://capture.localhost/video/<id>`, answered by `lib.rs` → `video` in parts of at most 4 MB, as the player asks for them (`Range`). Only the app's own page may read their pixels, for *Picture of this frame*.
+- **Events** from Rust: `capture:new`, `capture:stored`, `recording:active`, `recording:failed`, `recording:progress` (while cutting), `settings:changed` (by the recording bar), `agent:draw`, `app:hidden`, `app:quit-requested`.
 
 ## Data on disk
 
@@ -127,9 +153,12 @@ On the first start `choose_free` takes the first default that can be registered.
 ├── library\<yyyymmdd-HHMMSS-mmm[-n]>\
 │   ├── image.png    written once
 │   ├── picture-<n>.png   pictures put on a canvas, written once
-│   ├── info.json    id, time, size, window title, whether it is a canvas
+│   ├── Recording <id>.mp4         a recording, written once
+│   ├── Recording <id> (cut).mp4   what was last copied or saved of it, if it has cuts
+│   ├── info.json    id, time, size, window title, whether it is a canvas, length of a recording
 │   ├── edits.json   {"version":1,"crop":…,"items":[…]}; the page's format. Rust only
-│   │                looks whether there is a crop or an item (`is_edited`)
+│   │                looks whether there is a crop or an item (`is_edited`). For a
+│   │                recording: {"version":1,"cuts":[{"from":…,"to":…}]}
 │   └── thumb.png    at most 360 × 240
 └── logs\snapter-YYYY-MM-DD.log
 ```
@@ -141,18 +170,19 @@ There is no database: the folders are the list, and their names sort by time. A 
 ## Security model
 
 - The page can call only the commands in `commands.rs`, plus listen to events (`capabilities/default.json`). It can't name files: captures are addressed by id, pictures on a canvas by a name that `is_picture` checks, and *Save* gets its path from the Windows dialog in Rust.
-- The CSP allows only the app's own scripts, styles and previews. The navigation guard keeps the window on the app's own page.
+- The CSP allows only the app's own scripts, styles, previews and recordings (`media-src` names nothing but the app's own scheme). The navigation guard keeps the window on the app's own page.
 - Images opened or pasted are decoded by the webview, in its sandbox. Rust decodes only its own `image.png` files, with a size limit, and passes a canvas's pictures on to the webview as they are.
 - AI agents are let in by the user (`agentAccess`, off by default). They get the finished picture, never `image.png`, and window titles only when they ask for them. The pipe accepts only the same Windows user and no other computers, and `snapter-cli` checks that the pipe belongs to that user: another one could have made it first, and answer with anything. The app gets no file path from it: `snapter-cli` writes the file. This keeps an agent from getting more than the user expects; it can't keep out a program that reads the user's files itself.
+- The microphone is off until the user turns it on, and the bar says so before every recording. Nothing is recorded before *Record* and the countdown, or during a pause. Agents can't start a recording or get one.
 - What goes on the clipboard is marked as not to be uploaded (`CanUploadToCloudClipboard`), because Windows can sync the clipboard to other devices. The clipboard history is local and still gets it.
 - Captures are not encrypted. They are as private as the user's Windows account.
 - Blur averages the area into coarse squares, so the copied or saved picture no longer has the details. The library keeps the original on purpose, and the README says so.
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The overlay's messages are tested on a window that is never shown.
-- **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn.
-- **By hand**, because no test covers it: taking a capture from the screen, the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin, and `snapter-cli` with the app running and not running.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders.
+- **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
+- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin, and `snapter-cli` with the app running and not running.
 
 GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. Those are three jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag, and runs the jobs of `ci.yml` beside it. Every push to `main` keeps the compiled dependencies of those jobs for the next runs; those of the installer are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
@@ -163,4 +193,4 @@ GitHub runs both kinds of tests, the lints and the format check for every pull r
 - **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
 - **A command-line option:** `cli.rs` (parser, help and tests) and the README.
 - **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.
-- **Another OS:** `capture/`, `clipboard.rs`, `save_dialog.rs` and `library.rs` → `recycle` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.
+- **Another OS:** `capture/`, `record/`, `paint.rs`, `clipboard.rs`, `save_dialog.rs` and `library.rs` → `recycle` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.
