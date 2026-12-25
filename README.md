@@ -29,7 +29,7 @@ The macOS version is new and gets its features step by step. This page describes
   | Rectangle, ellipse, line | `R` `O` `L` | `Shift` for squares, circles and straight lines |
   | Pen, highlighter | `P` `H` | Draw freely, or mark text |
   | Step | `N` | 1, 2, 3… with every click |
-  | Blur | `B` | Makes an area unreadable |
+  | Blur | `B` | Makes an area unreadable, or covers it with a black box: *Hide with → Solid* |
   | Crop | `X` | Drag the edges, then `Enter` |
 
   Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. `Ctrl+A` selects everything you drew, to move, recolor, duplicate or delete it together.
@@ -151,7 +151,7 @@ snapter-cli --help          all options and exit codes
 
 > **Blur, crop and cuts apply to what you copy and save, not to the library.** `image.png`, the pictures on a canvas and the recorded video still have everything in them. Share what you copied or saved, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
 >
-> **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same.
+> **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same. Choose *Hide with → Solid* in the panel of the Blur tool.
 
 ## Not included
 

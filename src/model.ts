@@ -69,6 +69,8 @@ export interface BlurItem extends Common {
   y: number;
   w: number;
   h: number;
+  /** "solid" covers the area with a black box instead of blurring it. */
+  fill: Fill;
 }
 /** A picture that was put on a canvas. It has no color or size to choose. */
 export interface PictureItem extends Common {
@@ -137,7 +139,7 @@ export function createItem(type: DrawnType, id: number, at: Point, style: Style,
     case "ellipse":
       return { ...common, type, x, y, w: 0, h: 0, fill: style.fill, lineStyle };
     case "blur":
-      return { ...common, type, x, y, w: 0, h: 0 };
+      return { ...common, type, x, y, w: 0, h: 0, fill: style.fill };
     case "pen":
     case "marker":
       return { ...common, type, points: [x, y], lineStyle };
@@ -379,11 +381,16 @@ export function isOn(item: Item, p: Point, slack: number, measure: Measure): boo
 }
 
 /**
- * Items are drawn in three layers, whatever their order: pictures, then blurs, so that they hide
- * what is on the pictures too, and then everything else.
+ * Items are drawn in layers, whatever their order: pictures, then blurs, so that they hide what is
+ * on the pictures too, and then everything else. A solid blur is above the others: they show the
+ * image they hide, only blurred, and would take the place of its black.
  */
-export type Layer = 0 | 1 | 2;
-export const layerOf = (item: Item): Layer => (item.type === "picture" ? 0 : item.type === "blur" ? 1 : 2);
+export type Layer = 0 | 1 | 2 | 3;
+export function layerOf(item: Item): Layer {
+  if (item.type === "picture") return 0;
+  if (item.type === "blur") return item.fill === "solid" ? 2 : 1;
+  return 3;
+}
 
 /** The topmost item under the pointer. */
 export function itemAt(items: readonly Item[], p: Point, slack: number, measure: Measure): Item | null {
@@ -537,8 +544,8 @@ export const SIZE_RANGE: Record<DrawnType, readonly [number, number]> = {
   blur: [6, 48],
 };
 
-export function hasFill(type: ItemType): type is "rect" | "ellipse" | "text" {
-  return type === "rect" || type === "ellipse" || type === "text";
+export function hasFill(type: ItemType): type is "rect" | "ellipse" | "text" | "blur" {
+  return type === "rect" || type === "ellipse" || type === "text" || type === "blur";
 }
 export const hasLineStyle = (type: ItemType): boolean => ["arrow", "line", "rect", "ellipse", "pen", "marker"].includes(type);
 export const hasColor = (type: ItemType): boolean => type !== "blur" && type !== "picture";

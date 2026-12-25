@@ -25,7 +25,7 @@ export const TOOLS: readonly Tool[] = [
   { name: "pen", label: "Pen", key: "p", icon: "pen", hint: "Draw freely. Shift draws a straight line." },
   { name: "marker", label: "Highlight", key: "h", icon: "marker", hint: "Drag over text. Shift keeps it straight." },
   { name: "step", label: "Step", key: "n", icon: "step", hint: "Click to place 1, 2, 3 and so on." },
-  { name: "blur", label: "Blur", key: "b", icon: "blur", hint: "Drag over what nobody should read." },
+  { name: "blur", label: "Blur", key: "b", icon: "blur", hint: "Drag over what nobody should read. For a password, Solid is safer." },
   { name: "crop", label: "Crop", key: "x", icon: "crop", hint: "Drag the edges, then press Enter." },
 ];
 

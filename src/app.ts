@@ -1100,12 +1100,15 @@ export class App {
     size.min = String(min);
     size.max = String(max);
     size.value = String(style.size);
+    // A black box is as black as it gets.
+    byId("field-size").hidden = type === "blur" && style.fill === "solid";
     byId("size-label").textContent = SIZE_LABELS[type];
     byId("size-value").textContent = String(style.size);
     setChoice(byId("fill"), style.fill);
-    // Text is on a colored box or it isn't.
-    byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden = type === "text";
-    byId("fill-label").textContent = type === "text" ? "Background" : "Fill";
+    // Text is on a colored box or it isn't, and an area is blurred or covered.
+    byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden = type === "text" || type === "blur";
+    byId("fill").querySelector<HTMLElement>('[data-value="none"]')!.textContent = type === "blur" ? "Blur" : "None";
+    byId("fill-label").textContent = type === "text" ? "Background" : type === "blur" ? "Hide with" : "Fill";
   }
 }
 

@@ -307,7 +307,7 @@ describe("several at once", () => {
     expect(arrow).toMatchObject({ color: "#00ff00", shadow: true });
     expect(arrow).not.toHaveProperty("fill");
     expect(marker).toMatchObject({ color: "#00ff00", shadow: false });
-    expect(blur).toEqual(items[3]);
+    expect(blur).toEqual({ ...items[3], fill: "solid" });
   });
 
   it("show what they have in common", () => {
@@ -424,6 +424,9 @@ describe("pictures on a canvas", () => {
     const at = (...items: Item[]) => itemAt(items, { x: 500, y: 250 }, 0, measure)?.id;
     expect(at(box("rect", 3), box("blur", 2), picture)).toBe(3);
     expect(at(box("blur", 2), picture)).toBe(2);
+    const plain = { ...box("blur", 4), fill: "none" } as Item;
+    expect(at(box("blur", 2), plain), "a solid blur is above the others").toBe(2);
+    expect(at(box("rect", 3), box("blur", 2), plain)).toBe(3);
     expect(at(picture, { ...picture, id: 9 })).toBe(9);
   });
 
@@ -446,7 +449,7 @@ describe("pictures on a canvas", () => {
 
 describe("the area of a blur", () => {
   const area = (x: number, y: number, w: number, h: number) =>
-    blurArea({ type: "blur", id: 1, x, y, w, h, size: 14, color: "#000000", shadow: false } satisfies BlurItem, { w: 100, h: 80 });
+    blurArea({ type: "blur", id: 1, x, y, w, h, size: 14, color: "#000000", shadow: false, fill: "none" } satisfies BlurItem, { w: 100, h: 80 });
 
   it("has every pixel in it that the blur touches", () => {
     expect(area(10, 20, 30, 20)).toEqual({ x: 10, y: 20, w: 30, h: 20 });

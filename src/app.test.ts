@@ -823,7 +823,14 @@ describe("the toolbar and the menus", () => {
     expect([tool(), byId("panel-title").textContent, byId("size-label").textContent]).toEqual(["rect", "Box", "Line width"]);
     expect(shown()).toEqual([false, false, false, false, false, true]);
     pick("blur");
-    expect(shown()).toEqual([true, false, true, true, true, true]);
+    expect(shown()).toEqual([true, false, true, false, true, true]);
+    const fills = () => [...byId("fill").querySelectorAll<HTMLElement>("button")].filter((b) => !b.hidden).map((b) => b.textContent);
+    expect([byId("fill-label").textContent, ...fills()]).toEqual(["Hide with", "Blur", "Solid"]);
+    byId("fill").querySelector<HTMLElement>('[data-value="solid"]')!.click();
+    expect(shown(), "a black box has no strength").toEqual([true, true, true, false, true, true]);
+    pick("rect");
+    expect([byId("fill-label").textContent, ...fills()]).toEqual(["Fill", "None", "Light", "Solid"]);
+    expect(shown()).toEqual([false, false, false, false, false, true]);
     pick("text");
     expect(byId("fill-label").textContent).toBe("Background");
     expect(byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden).toBe(true);
