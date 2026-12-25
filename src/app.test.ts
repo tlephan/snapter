@@ -51,6 +51,7 @@ const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => 
   title: "",
   canvas: false,
   duration: null,
+  keep: false,
   ...change,
 });
 const rect = { id: 1, type: "rect", x: 20, y: 20, w: 40, h: 40, color: "#112233", shadow: false, size: 10, fill: "solid", lineStyle: "solid" } as Item;
@@ -312,6 +313,44 @@ describe("captures", () => {
     expect(called("save_edits")).toHaveLength(0);
     await pause();
     expect(called("save_edits").map((c) => (c.args as { id: string }).id)).toEqual(["c3"]);
+  });
+});
+
+describe("a capture that is kept", () => {
+  const keep = async (id: string) => {
+    document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-keep`)!.click();
+    await settle();
+  };
+  const isKept = (id: string) => document.querySelector(`[data-id="${id}"] .shot-keep`)!.getAttribute("aria-pressed");
+
+  it("is marked, and let go again", async () => {
+    await start();
+    await keep("c2");
+    expect(isKept("c2")).toBe("true");
+    await keep("c2");
+    expect(isKept("c2")).toBe("false");
+    expect(called("keep_capture").map((c) => c.args)).toEqual([{ id: "c2", keep: true }, { id: "c2", keep: false }]);
+    expect(current(), "it isn't opened").toBe("c3");
+  });
+
+  it("isn't marked when that can't be saved", async () => {
+    await start();
+    fail("keep_capture");
+    await keep("c2");
+    expect([isKept("c2"), toasts()]).toEqual(["false", ["Couldn't change whether it is kept: disk full"]]);
+  });
+
+  it("stays, also when it is kept while others are already being deleted", async () => {
+    await start();
+    on("old_captures", () => ["c1", "c2"]);
+    let goOn = () => {};
+    on("delete_capture", () => new Promise<void>((resolve) => (goOn = resolve)));
+    await pause(60 * 60 * 1000);
+    await keep("c2");
+    goOn();
+    await settle();
+    expect(shots()).toEqual(["c3", "c2"]);
+    expect(called("delete_capture")).toHaveLength(1);
   });
 });
 

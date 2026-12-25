@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Snapter comes to the Mac,** starting with captures: an area, a window or the whole screen, copied right away and open in the same editor. The shortcuts are `Control+Shift+4`, `3` and `2`. It needs macOS 14 and an Apple chip. Recording and AI agents aren't there yet. See *On a Mac* in the README for the first start.
+- **Keep a capture for good:** point at its preview and click the bookmark. It then stays when captures older than 60 days are deleted.
 - **Select several things you drew:** drag a frame around them with *Select*, or add one after the other with `Shift+click`. While you are zoomed in, dragging the empty part still moves the view; hold `Shift` for the frame.
 - **Hide something with a black box:** choose *Hide with → Solid* in the panel of the Blur tool. For a password, that is safer than a blur.
 - Steps are numbered again when you delete one, so no number is missing.

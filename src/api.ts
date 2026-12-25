@@ -29,6 +29,8 @@ export const api = {
   /** The ids of the captures that are old enough to be deleted by themselves, oldest first. */
   oldCaptures: () => invoke<string[]>("old_captures"),
   deleteCapture: (id: string) => invoke<void>("delete_capture", { id }),
+  /** Keeps a capture however old it gets, or no longer. */
+  keepCapture: (id: string, keep: boolean) => invoke<void>("keep_capture", { id, keep }),
   importImage: (image: Pixels) => sendImage<CaptureInfo>("import_image", image),
   newCanvas: () => invoke<CaptureInfo>("new_canvas"),
   /** Keeps a picture for a canvas. Returns the name of its file. */

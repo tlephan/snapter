@@ -198,6 +198,16 @@ pub async fn old_captures(app: AppHandle) -> AppResult<Vec<String>> {
     .await
 }
 
+/// Keeps a capture however old it gets, or no longer.
+#[tauri::command]
+pub async fn keep_capture(app: AppHandle, id: String, keep: bool) -> AppResult<()> {
+    blocking(&app, move |state| {
+        let _writing = state.writes.begin();
+        state.library.set_keep(&id, keep)
+    })
+    .await
+}
+
 /// Moves a capture to the Recycle Bin.
 #[tauri::command]
 pub async fn delete_capture(app: AppHandle, id: String) -> AppResult<()> {

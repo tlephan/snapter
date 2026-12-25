@@ -10,6 +10,8 @@ import type { CaptureInfo } from "./types";
 export interface FilmstripEvents {
   onOpen: (id: string) => void;
   onDelete: (id: string) => void;
+  /** To keep it however old it gets, or no longer. */
+  onKeep: (id: string, keep: boolean) => void;
   /** Loads the captures from before `id`. */
   loadMore: (id: string) => Promise<CaptureInfo[]>;
   /** Whether they are below each other, so that the up and down keys go along them, too. */
@@ -33,6 +35,7 @@ export class Filmstrip {
       const id = target.closest<HTMLElement>(".shot")?.dataset.id;
       if (!id) return;
       if (target.closest(".shot-delete")) events.onDelete(id);
+      else if (target.closest(".shot-keep")) events.onKeep(id, !this.info(id)?.keep);
       else events.onOpen(id);
     });
     host.addEventListener("keydown", (e) => this.onKey(e));
@@ -99,6 +102,18 @@ export class Filmstrip {
     image.src = previewUrl(id, ++this.version);
   }
 
+  /** Shows whether a capture is kept however old it gets. */
+  setKept(id: string, keep: boolean): void {
+    this.captures = this.captures.map((c) => (c.id === id ? { ...c, keep } : c));
+    const button = this.elements.get(id)?.querySelector<HTMLElement>(".shot-keep");
+    if (button) this.markKept(button, keep);
+  }
+
+  private markKept(button: HTMLElement, keep: boolean): void {
+    button.setAttribute("aria-pressed", String(keep));
+    button.title = keep ? "Kept when old captures are deleted" : "Keep when old captures are deleted";
+  }
+
   select(id: string | null): void {
     if (this.current) this.mark(this.current, false);
     this.current = id;
@@ -153,13 +168,20 @@ export class Filmstrip {
       open.setAttribute("aria-label", `Recording: ${name}, ${duration(capture.duration)}, ${when}`);
     }
 
+    const keep = document.createElement("button");
+    keep.type = "button";
+    keep.className = "shot-keep";
+    keep.setAttribute("aria-label", `Keep ${name} when old captures are deleted`);
+    keep.innerHTML = icon("bookmark", 12);
+    this.markKept(keep, capture.keep);
+
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "shot-delete";
     remove.title = local("Move to the Recycle Bin");
     remove.setAttribute("aria-label", local(`Move ${name} to the Recycle Bin`));
     remove.innerHTML = icon("x", 12);
-    el.append(open, remove);
+    el.append(open, keep, remove);
     this.elements.set(capture.id, el);
     if (capture.id === this.current) this.mark(capture.id, true);
     return el;

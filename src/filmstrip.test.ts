@@ -5,7 +5,7 @@ import { settle } from "./test-page";
 import type { CaptureInfo } from "./types";
 
 const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => ({
-  id, created: Date.now(), width: 40, height: 30, title: "", canvas: false, duration: null, ...change,
+  id, created: Date.now(), width: 40, height: 30, title: "", canvas: false, duration: null, keep: false, ...change,
 });
 const all = () => ["c5", "c4", "c3"].map((id) => capture(id));
 
@@ -16,6 +16,7 @@ let size: Record<"clientWidth" | "clientHeight" | "scrollWidth" | "scrollHeight"
 const events = {
   onOpen: vi.fn(),
   onDelete: vi.fn(),
+  onKeep: vi.fn(),
   loadMore: vi.fn<(id: string) => Promise<CaptureInfo[]>>(),
   isColumn: vi.fn<() => boolean>(),
 };
@@ -65,6 +66,25 @@ it("opens and deletes with a click, but not between captures", () => {
   shot("c3").querySelector<HTMLElement>(".shot-delete")!.click();
   expect(events.onOpen.mock.calls).toEqual([["c4"]]);
   expect(events.onDelete.mock.calls).toEqual([["c3"]]);
+});
+
+it("marks what is kept, and changes that with a click", () => {
+  strip.fill([capture("c3", { keep: true, title: "Notes" }), capture("c2")], 60);
+  const button = (id: string) => shot(id).querySelector<HTMLElement>(".shot-keep")!;
+  const kept = () => ["c3", "c2"].map((id) => [button(id).getAttribute("aria-pressed"), button(id).title]);
+  const [on, off] = [["true", "Kept when old captures are deleted"], ["false", "Keep when old captures are deleted"]];
+  expect(kept()).toEqual([on, off]);
+  expect(button("c3").getAttribute("aria-label")).toBe("Keep Notes when old captures are deleted");
+  button("c3").click();
+  button("c2").click();
+  expect(events.onKeep.mock.calls).toEqual([["c3", false], ["c2", true]]);
+  expect(kept(), "only once it is saved").toEqual([on, off]);
+  strip.setKept("c3", false);
+  strip.setKept("c2", true);
+  strip.setKept("gone", true);
+  expect(kept()).toEqual([off, on]);
+  expect([strip.info("c3")!.keep, strip.info("c2")!.keep]).toEqual([false, true]);
+  expect(events.onOpen).not.toHaveBeenCalled();
 });
 
 it("puts a capture where it belongs, once", () => {

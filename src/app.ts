@@ -147,6 +147,7 @@ export class App {
         void this.open(id);
       },
       onDelete: (id) => void this.deleteCapture(id),
+      onKeep: (id, keep) => void this.keepCapture(id, keep),
       loadMore: (id) => api.listCaptures(id),
       isColumn: () => this.settings.capturesPosition === "left" && !byId("strip").classList.contains("expanded"),
     });
@@ -268,6 +269,15 @@ export class App {
     }
   }
 
+  private async keepCapture(id: string, keep: boolean): Promise<void> {
+    try {
+      await api.keepCapture(id, keep);
+      this.strip.setKept(id, keep);
+    } catch (err) {
+      toast(`Couldn't change whether it is kept: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
   /**
    * Deletes the captures that are older than 60 days, if the user wants that, and looks again in an
    * hour: the app may run for weeks. What is in use stays until a later time.
@@ -281,7 +291,8 @@ export class App {
         // Each takes most of a second, so a lot may have happened since the one before.
         if (!this.settings.autoDelete || this.results.size > 0) break;
         const inUse = id === this.openId || id === this.wantedId || this.saver.peek(id) !== undefined;
-        if (inUse || this.undeletable.has(id)) continue;
+        // It may be kept only since they were looked for.
+        if (inUse || this.strip.info(id)?.keep || this.undeletable.has(id)) continue;
         try {
           if (await this.recycle(id)) count++;
         } catch (err) {

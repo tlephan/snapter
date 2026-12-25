@@ -337,6 +337,7 @@ fn run_app(command: cli::Command) {
             commands::save_edits,
             commands::save_thumb,
             commands::old_captures,
+            commands::keep_capture,
             commands::delete_capture,
             commands::import_image,
             commands::new_canvas,

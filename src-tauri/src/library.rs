@@ -4,7 +4,7 @@
 //! .snapter/library/
 //! └── 20261224-153012-481/
 //!     ├── image.png   the capture as it was taken; never changed
-//!     ├── info.json   its size, time and the title of the window
+//!     ├── info.json   its size, time and the title of the window, and whether the user keeps it
 //!     ├── edits.json  what was drawn on it and how it is cropped (written by the UI)
 //!     ├── picture-1.png and so on: pictures put on a canvas; never changed either
 //!     ├── Recording 20261224-153012-481.mp4   if it is a recording; never changed either
@@ -41,8 +41,8 @@ pub const THUMB_HEIGHT: u32 = 240;
 const MAX_EDITS: usize = 32 * 1024 * 1024;
 const MAX_TITLE: usize = 200;
 const MAX_PICTURES: u32 = 999;
-/// Captures older than this are deleted by themselves, unless the user turned that off
-/// (`Settings::auto_delete`). The Settings dialog and the README name it, too.
+/// Captures older than this are deleted by themselves, unless the user keeps them
+/// (`CaptureInfo::keep`) or turned that off (`Settings::auto_delete`). The Settings dialog and the README name it, too.
 pub const MAX_AGE_DAYS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -62,6 +62,9 @@ pub struct CaptureInfo {
     /// How long the video is, in milliseconds, if this is a recording.
     #[serde(default)]
     pub duration: Option<u64>,
+    /// It isn't deleted by itself, however old it gets.
+    #[serde(default)]
+    pub keep: bool,
 }
 
 /// What a new folder in the library is for.
@@ -113,6 +116,7 @@ impl Library {
             canvas: kind == Kind::Canvas,
             // Not known yet (`finish_recording`).
             duration: (kind == Kind::Recording).then_some(0),
+            keep: false,
             id,
         };
         self.write_info(&info)?;
@@ -158,6 +162,15 @@ impl Library {
 
     pub fn info(&self, id: &str) -> AppResult<CaptureInfo> {
         Ok(serde_json::from_slice(&self.read(id, INFO)?)?)
+    }
+
+    /// Keeps a capture however old it gets, or no longer.
+    pub fn set_keep(&self, id: &str, keep: bool) -> AppResult<()> {
+        self.write_info(&CaptureInfo {
+            id: id.to_owned(),
+            keep,
+            ..self.info(id)?
+        })
     }
 
     pub fn write_image(&self, id: &str, png: &[u8]) -> AppResult<()> {
@@ -258,13 +271,14 @@ impl Library {
         self.list_if(None, limit, |info| info.duration.is_none())
     }
 
-    /// The ids of the captures taken before `time`, oldest first. Folders that aren't listed as
-    /// captures are left out here as well.
+    /// The ids of the captures taken before `time`, oldest first, without those the user keeps.
+    /// Folders that aren't listed as captures are left out here as well.
     pub fn taken_before(&self, time: DateTime<Local>) -> AppResult<Vec<String>> {
         // Ids sort by time.
         let first_kept = time.format(ID_FORMAT).to_string();
         let captures = self.list(Some(&first_kept), usize::MAX)?;
-        Ok(captures.into_iter().rev().map(|info| info.id).collect())
+        let old = captures.into_iter().rev().filter(|info| !info.keep);
+        Ok(old.map(|info| info.id).collect())
     }
 
     fn list_if(
@@ -455,7 +469,7 @@ mod tests {
         // info.json from before there were canvases.
         let old = r#"{"id":"","created":0,"width":2,"height":1}"#;
         let old = serde_json::from_str::<CaptureInfo>(old).unwrap();
-        assert!(!old.canvas && old.duration.is_none());
+        assert!(!old.canvas && old.duration.is_none() && !old.keep);
     }
 
     #[test]
@@ -531,6 +545,27 @@ mod tests {
         assert_eq!(lib.0.taken_before(at(3)).unwrap(), ids[..2], "oldest first");
         let later = at(4) + chrono::TimeDelta::milliseconds(1);
         assert_eq!(lib.0.taken_before(later).unwrap(), ids);
+        lib.0.set_keep(&ids[1], true).unwrap();
+        let old = [0, 2, 3].map(|i| ids[i].clone());
+        assert_eq!(lib.0.taken_before(later).unwrap(), old, "one is kept");
+    }
+
+    #[test]
+    fn a_capture_is_kept_until_the_user_lets_it_go() {
+        let lib = Scratch::new("keep");
+        let info = lib.add(1);
+        assert!(!info.keep);
+        for keep in [true, true, false] {
+            lib.0.set_keep(&info.id, keep).unwrap();
+            let expected = CaptureInfo {
+                keep,
+                ..info.clone()
+            };
+            assert_eq!(lib.0.list(None, 9).unwrap(), [expected], "nothing else");
+        }
+        for id in ["..", "20261224-153009-000"] {
+            assert!(matches!(lib.0.set_keep(id, true), Err(AppError::NotFound)));
+        }
     }
 
     #[test]

@@ -141,7 +141,7 @@ A canvas is a capture whose `image.png` is white, marked `canvas` in `info.json`
 
 ### Deleting old captures
 
-Unless the user turned it off (`autoDelete`), captures taken more than 60 days ago (`MAX_AGE_DAYS` in `library.rs`) go to the Recycle Bin. `deleteOld` in `app.ts` looks for them after the start and every hour. Rust only says which ones are old enough (`old_captures`), because the page knows what is in use: the open capture and the one that is loading stay, and so does one with edits that aren't saved. While something is copied or saved, nothing is deleted.
+Unless the user turned it off (`autoDelete`), captures taken more than 60 days ago (`MAX_AGE_DAYS` in `library.rs`) go to the Recycle Bin. `deleteOld` in `app.ts` looks for them after the start and every hour. Rust only says which ones are old enough (`old_captures`), because the page knows what is in use: the open capture and the one that is loading stay, and so does one with edits that aren't saved. Those the user keeps (`keep` in `info.json`) aren't among them, and the page looks once more before each, because one can be kept meanwhile. While something is copied or saved, nothing is deleted.
 
 They go one at a time, oldest first, the same way as when the user deletes one (`recycle` in `app.ts`), and the setting is checked before each. If one can't be deleted, it comes back, the rest waits for the next hour, and that one isn't tried again until the next start: without a Recycle Bin, it would be the same for all of them. Turning the setting on deletes nothing right away, so a click by mistake can be undone. If `config.json` can't be read, the setting is off, unlike the other defaults: the user may have turned it off.
 
@@ -180,7 +180,8 @@ On the first start `choose_free` takes the first default that can be registered.
 │   ├── picture-<n>.png   pictures put on a canvas, written once
 │   ├── Recording <id>.mp4         a recording, written once
 │   ├── Recording <id> (cut).mp4   what was last copied or saved of it, if it has cuts
-│   ├── info.json    id, time, size, window title, whether it is a canvas, length of a recording
+│   ├── info.json    id, time, size, window title, whether it is a canvas, length of a recording,
+│   │                whether the user keeps it
 │   ├── edits.json   {"version":1,"crop":…,"items":[…]}; the page's format. Rust only
 │   │                looks whether there is a crop or an item (`is_edited`). For a
 │   │                recording: {"version":1,"cuts":[{"from":…,"to":…}]}

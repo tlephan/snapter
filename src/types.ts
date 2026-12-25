@@ -13,6 +13,8 @@ export interface CaptureInfo {
   canvas: boolean;
   /** How long the video is, in milliseconds. Null: it is a picture. */
   duration: number | null;
+  /** It isn't deleted by itself, however old it gets. */
+  keep: boolean;
 }
 
 /** `config.rs`: Settings */

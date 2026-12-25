@@ -836,6 +836,7 @@ input[type="range"] {
   line-height: 15px;
   font-variant-numeric: tabular-nums;
 }
+.shot-keep,
 .shot-delete {
   position: absolute;
   top: 3px;
@@ -852,9 +853,22 @@ input[type="range"] {
   opacity: 0;
   cursor: pointer;
 }
-.shot:hover .shot-delete,
-.shot:focus-within .shot-delete {
+.shot-keep {
+  right: auto;
+  left: 3px;
+}
+.shot:hover :is(.shot-keep, .shot-delete),
+.shot:focus-within :is(.shot-keep, .shot-delete),
+.shot-keep[aria-pressed="true"] {
   opacity: 1;
+}
+.shot-keep:hover,
+.shot-keep[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.shot-keep[aria-pressed="true"] .icon {
+  fill: currentColor;
 }
 .shot-delete:hover {
   background: #c42b1c;

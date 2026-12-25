@@ -13,6 +13,7 @@ const PATHS = {
   end: '<path d="M18 4v16M4 12h10M10 8l4 4-4 4"/>',
   scissors: '<circle cx="6" cy="6.500" r="2.500"/><circle cx="6" cy="17.500" r="2.500"/><path d="M8.200 8 20 17M8.200 16 20 7"/>',
   keep: '<path d="M8 5H5v14h3M16 5h3v14h-3M9 12h6"/>',
+  bookmark: '<path d="M7 3.500h10a1 1 0 0 1 1 1V20.500l-6-4.500-6 4.500V4.500a1 1 0 0 1 1-1z"/>',
   chevron: '<path d="m6 9 6 6 6-6"/>',
   cursor: '<path d="m5 3 14 8-6 2-3 6z"/>',
   arrow: '<path d="M5 19 19 5M10 5h9v9"/>',
