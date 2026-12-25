@@ -131,6 +131,23 @@ describe("drawing", () => {
     expect(document.activeElement, "Delete is for the picture").toBe(canvas);
   });
 
+  it("keeps a step and a text at the pointer", () => {
+    const slowly = () => {
+      pointer("pointerdown", 50, 50);
+      for (let i = 1; i <= 20; i++) pointer("pointermove", 50 + i, 50 + i);
+      pointer("pointerup", 70, 70);
+    };
+    editor.setTool("step");
+    slowly();
+    expect(editor.doc.items).toMatchObject([{ type: "step", x: 70, y: 70 }]);
+    editor.undo();
+    editor.setTool("text");
+    slowly();
+    type("Hi");
+    editor.endTyping();
+    const { size } = editor.styles.text;
+    expect(editor.doc.items).toMatchObject([{ type: "text", x: 70, y: 70 - size * 0.6, text: "Hi" }]);
+  });
 
   it("adds what is dragged, selects it, and can undo it", () => {
     editor.setTool("rect");

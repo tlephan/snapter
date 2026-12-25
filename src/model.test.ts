@@ -81,6 +81,16 @@ describe("drawing", () => {
     expect(straight).toMatchObject({ points: [0, 0, expect.any(Number), expect.any(Number)] });
   });
 
+  it("keeps a step and a text at the pointer, however many moves it takes", () => {
+    const start = { x: 50, y: 50 };
+    for (const type of ["step", "text"] as const) {
+      const first = createItem(type, 1, start, style, []) as Extract<Item, { x: number }>;
+      let item: Item = first;
+      for (let i = 1; i <= 20; i++) item = reshape(item, start, { x: 50 + i, y: 50 - i }, false);
+      expect(item, type).toEqual({ ...first, x: first.x + 20, y: first.y - 20 });
+    }
+  });
+
   it("numbers steps after the highest one", () => {
     const at = { x: 0, y: 0 };
     const one = createItem("step", 1, at, style, []);

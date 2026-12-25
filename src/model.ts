@@ -121,6 +121,9 @@ const MIN_BOX = 3;
 /** Points of a freehand stroke closer than this to the last one add nothing. */
 const MIN_STEP = 1.5;
 
+/** How far the top of a text is above the pointer, so that the pointer is at its middle. */
+const textRise = (size: number): number => size * 0.6;
+
 /** A new item where the pointer went down. Dragging then shapes it (`reshape`). */
 export function createItem(type: DrawnType, id: number, at: Point, style: Style, items: readonly Item[]): Item {
   const { x, y } = at;
@@ -139,7 +142,7 @@ export function createItem(type: DrawnType, id: number, at: Point, style: Style,
     case "marker":
       return { ...common, type, points: [x, y], lineStyle };
     case "text":
-      return { ...common, type, x, y: y - style.size * 0.6, text: "", fill: style.fill };
+      return { ...common, type, x, y: y - textRise(style.size), text: "", fill: style.fill };
     case "callout":
       return { ...common, type, x, y, tx: x, ty: y, text: "" };
     case "step":
@@ -177,7 +180,11 @@ export function nextId(items: readonly Item[]): number {
   return items.reduce((max, item) => Math.max(max, item.id), 0) + 1;
 }
 
-/** `item` as it is while being drawn from `from` to `to`. Shift keeps shapes even and lines straight. */
+/**
+ * `item` as it is while being drawn from `from` to `to`. Shift keeps shapes even and lines straight.
+ * It is called with its own result for every move of the pointer, so what it changes can't depend on
+ * where the item is by now.
+ */
 export function reshape(item: Item, from: Point, to: Point, even: boolean): Item {
   switch (item.type) {
     case "arrow":
@@ -197,11 +204,12 @@ export function reshape(item: Item, from: Point, to: Point, even: boolean): Item
       }
       return addPoint(item, to);
     case "callout":
+    case "step":
       return { ...item, x: to.x, y: to.y };
     case "text":
-    case "step":
+      return { ...item, x: to.x, y: to.y - textRise(item.size) };
     case "picture":
-      return translate(item, to.x - from.x, to.y - from.y);
+      return item; // no tool draws one
   }
 }
 
