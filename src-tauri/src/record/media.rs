@@ -252,16 +252,19 @@ pub struct Buffer(IMFMediaBuffer);
 impl Buffer {
     /// `fill` gets `length` bytes to write to.
     pub fn new(length: usize, fill: impl FnOnce(&mut [u8])) -> AppResult<Self> {
+        // Media Foundation counts in 32 bits. Cut off, the memory would be shorter than `length`.
+        let size = u32::try_from(length)
+            .map_err(|_| AppError::Unavailable("There is too much to write at once.".into()))?;
         let api = api()?;
         // SAFETY: the memory is ours alone until it is unlocked, and `length` bytes long.
         unsafe {
-            let buffer: IMFMediaBuffer = made(|to| (api.create_buffer)(length as u32, to))?;
+            let buffer: IMFMediaBuffer = made(|to| (api.create_buffer)(size, to))?;
             let mut bytes = std::ptr::null_mut();
             buffer.Lock(&mut bytes, None, None)?;
             std::ptr::write_bytes(bytes, 0, length);
             fill(std::slice::from_raw_parts_mut(bytes, length));
             buffer.Unlock()?;
-            buffer.SetCurrentLength(length as u32)?;
+            buffer.SetCurrentLength(size)?;
             Ok(Self(buffer))
         }
     }
@@ -445,6 +448,12 @@ mod tests {
         assert_eq!(bitrate((1920, 1080)), 6_220_800);
         assert_eq!(bitrate((160, 160)), 1_500_000);
         assert!(bitrate((3840, 2160)) < 40_000_000);
+    }
+
+    #[test]
+    fn memory_is_never_shorter_than_asked_for() {
+        let filled = Buffer::new(u32::MAX as usize + 1, |_| panic!("there is no such memory"));
+        assert!(filled.is_err());
     }
 
     #[test]

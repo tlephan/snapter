@@ -25,6 +25,9 @@ use crate::pixels::Pixels;
 const MAX_BACKLOG: u64 = 20;
 /// The recording ends before the disk is full: a file that can't be completed can't be played.
 const MIN_FREE: u64 = 300 * 1024 * 1024;
+/// The recorder looks at the screen many times a second. If it didn't for this long, the computer
+/// was asleep.
+const ASLEEP: Time = 5 * SECOND;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
@@ -115,8 +118,11 @@ pub fn record(
 
     let mut first = None;
     let mut looked = Instant::now();
+    let mut last = clock::now();
     loop {
         let now = clock::now();
+        leave_out_sleep(&mut recorder.clock, last, now);
+        last = now;
         match line.wished() {
             Wish::Prepare => {
                 std::thread::sleep(Duration::from_millis(5));
@@ -167,6 +173,16 @@ pub fn record(
         first,
         problem,
     }))
+}
+
+/// The clock of Windows goes on while the computer sleeps. Nothing was recorded then, so it counts
+/// as a pause since the `last` time the recorder ran: otherwise the next step would make hours of
+/// silence at once, which don't fit in the memory. If the clock ran, it is `run` again after this.
+fn leave_out_sleep(clock: &mut Clock, last: Time, now: Time) {
+    if clock.is_running() && now - last > ASLEEP {
+        log::info!("left {} s out of the recording", (now - last) / SECOND);
+        clock.pause(last);
+    }
 }
 
 struct Recorder {
@@ -317,6 +333,36 @@ mod tests {
             line.wish(wish);
             assert_eq!(line.wished(), wish);
         }
+    }
+
+    #[test]
+    fn sleep_is_not_in_the_recording() {
+        let night = 8 * 3600 * SECOND;
+        let mut clock = Clock::default();
+        // Before it began, there is nothing to leave out.
+        leave_out_sleep(&mut clock, 0, night);
+        assert_eq!(clock.elapsed(night), 0);
+
+        clock.run(0);
+        leave_out_sleep(&mut clock, SECOND, SECOND + ASLEEP);
+        assert!(clock.is_running(), "a slow step isn't sleep");
+
+        let (last, woken) = (10 * SECOND, 10 * SECOND + night);
+        leave_out_sleep(&mut clock, last, woken);
+        clock.run(woken); // as the user still wishes
+        assert_eq!(clock.elapsed(woken), last);
+        assert_eq!(clock.elapsed(woken + SECOND), last + SECOND);
+        // The sound since then is all there is to mix.
+        let mut mixer = Mixer::default();
+        mixer.take(&clock, clock.elapsed(woken));
+        let (samples, at) = mixer.take(&clock, clock.elapsed(woken + SECOND));
+        assert_eq!((samples.len(), at), (2 * 48_000, last));
+
+        // In a pause, it stays paused.
+        clock.pause(woken + SECOND);
+        leave_out_sleep(&mut clock, woken + SECOND, woken + night);
+        assert!(!clock.is_running());
+        assert_eq!(clock.elapsed(woken + night), last + SECOND);
     }
 
     #[test]

@@ -135,6 +135,10 @@ fn whole(image: &Dib) -> Rect {
 /// The pixels of a part of the picture, without what is past its edges.
 fn copy_part(image: &Dib, part: Rect) -> Vec<u32> {
     let part = part.intersect(&whole(image));
+    // The pointer can be anywhere on the screens, also to the right of the picture.
+    if part.is_empty() {
+        return Vec::new();
+    }
     let (x, width) = (part.x as usize, part.width as usize);
     let rows = image.pixels().chunks_exact(image.width() as usize);
     rows.skip(part.y as usize)
@@ -309,6 +313,11 @@ mod tests {
             // Over each edge.
             (Rect::new(-3, -3, 4, 4), vec![0]),
             (Rect::new(4, 2, 9, 9), vec![14, 19]),
+            // Beside each edge, and past a corner.
+            (Rect::new(7, 1, 2, 2), vec![]),
+            (Rect::new(-9, 1, 2, 2), vec![]),
+            (Rect::new(1, 9, 2, 2), vec![]),
+            (Rect::new(1, -9, 2, 2), vec![]),
             (Rect::new(7, 7, 2, 2), vec![]),
         ] {
             let pixels = copy_part(&image, part);
