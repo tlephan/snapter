@@ -25,7 +25,7 @@ import { FRAME, Player } from "./player";
 import { flatten, thumbnail, type Images } from "./render";
 import { Saver } from "./saver";
 import { SettingsDialog } from "./settings";
-import { shortcutLabel } from "./shortcuts";
+import { keyOf, shortcutLabel } from "./shortcuts";
 import { duration, shortDate } from "./time";
 import { LINE_STYLES, PALETTE, TOOLS, parseStyles, type ToolName } from "./tools";
 import type {
@@ -810,7 +810,7 @@ export class App {
       "=": () => editor.zoomBy(1.25),
       "-": () => editor.zoomBy(0.8),
     };
-    const action = actions[e.key.toLowerCase()];
+    const action = actions[keyOf(e)];
     action?.();
     return action !== undefined;
   }
@@ -852,7 +852,8 @@ export class App {
       editor.nudge(...move);
       return true;
     }
-    const tool = TOOLS.find((t) => t.key === e.key.toLowerCase());
+    const key = keyOf(e);
+    const tool = TOOLS.find((t) => t.key === key);
     if (tool) this.pickTool(tool.name);
     return tool !== undefined;
   }
@@ -876,7 +877,7 @@ export class App {
       delete: () => player.cutOut(),
       backspace: () => player.cutOut(),
     };
-    const action = actions[e.key.toLowerCase()];
+    const action = actions[keyOf(e)];
     action?.();
     return action !== undefined;
   }

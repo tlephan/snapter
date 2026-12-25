@@ -996,6 +996,18 @@ describe("the keyboard", () => {
     expect((await key({ key: "z", ctrlKey: true, altKey: true })).defaultPrevented).toBe(false);
   });
 
+  it("has them on a keyboard without Latin letters, too", async () => {
+    await start();
+    await key({ key: "к", code: "KeyR" });
+    expect(tool()).toBe("rect");
+    await key({ key: "с", code: "KeyC", ctrlKey: true });
+    await key({ key: "ы", code: "KeyS", ctrlKey: true });
+    expect([called("copy_image").length, called("save_image").length]).toEqual([1, 1]);
+    // Where Z and Y change places, the letter counts.
+    await key({ key: "a", code: "KeyQ" });
+    expect(tool()).toBe("arrow");
+  });
+
   it("has them with Command on a Mac, and the names that things have there", async () => {
     useMac();
     captures = [capture("c1", { canvas: true })];
