@@ -56,7 +56,9 @@ pub fn export(
         scope
             .spawn(|| {
                 let _com = Com::new()?;
-                write_parts(from, to, size, keep, progress)
+                let reader = Reader::open(from, size)?;
+                let writer = Writer::create(to, size, reader.has_sound)?;
+                write_parts(&reader, writer, keep, progress)
             })
             .join()
             .unwrap_or_else(|_| Err(AppError::Unavailable("The video can't be read.".into())))
@@ -64,14 +66,11 @@ pub fn export(
 }
 
 fn write_parts(
-    from: &Path,
-    to: &Path,
-    size: (u32, u32),
+    reader: &Reader,
+    writer: Writer,
     keep: &[Range<Time>],
     mut progress: impl FnMut(f64),
 ) -> AppResult<()> {
-    let reader = Reader::open(from, size)?;
-    let writer = Writer::create(to, size, reader.has_sound)?;
     let total: Time = keep.iter().map(|part| part.end - part.start).sum();
     let mut done = 0;
     for part in keep {
@@ -278,9 +277,8 @@ mod tests {
     }
 
     /// Four seconds that get brighter and louder all the time.
-    fn write_sample(path: &Path, size: (u32, u32)) {
+    fn write_sample(writer: Writer, size: (u32, u32)) {
         let (width, height) = (size.0 as usize, size.1 as usize);
-        let writer = Writer::create(path, size, true).unwrap();
         for number in 0..120 {
             let at = number * SECOND / 30;
             let picture = Buffer::new(nv12::size_of_picture(size.0, size.1), |to| {
@@ -367,12 +365,24 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("snapter-export-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let (whole, cut) = (dir.join("whole.mp4"), dir.join("cut.mp4"));
-        let run = |size| {
+        let run = |size: (u32, u32), by_hardware: bool| {
             let _com = Com::new().unwrap();
-            write_sample(&whole, size);
+            let file = |what| dir.join(format!("{what}-{}-{by_hardware}.mp4", size.0));
+            let (whole, cut) = (file("whole"), file("cut"));
+            let create = |path| {
+                if by_hardware {
+                    Writer::create(path, size, true)
+                } else {
+                    Writer::start(path, size, true, false)
+                }
+            };
+            write_sample(create(&whole).unwrap(), size);
             let (pictures, heard) = read_back(&whole, size);
             assert_eq!(pictures.len(), 120);
+            for (number, (at, _)) in (0..).zip(&pictures) {
+                let written = number * SECOND / 30;
+                assert!((at - written).abs() < 100, "{at}, not {written}");
+            }
             let expected = |at: Time| i32::from(bright(at));
             for (at, light) in &pictures {
                 assert!(
@@ -385,13 +395,22 @@ mod tests {
             // From 0.5 to 1.5 seconds, and from 2.95 to 3.45.
             let keep = parts(&[(500.0, 1500.0), (2950.0, 3450.0)]).unwrap();
             let mut steps = Vec::new();
-            export(&whole, &cut, size, &keep, |done| steps.push(done)).unwrap();
+            let progress = |done| steps.push(done);
+            if by_hardware {
+                export(&whole, &cut, size, &keep, progress).unwrap();
+            } else {
+                let reader = Reader::open(&whole, size).unwrap();
+                write_parts(&reader, create(&cut).unwrap(), &keep, progress).unwrap();
+            }
             assert!(steps.is_sorted() && steps.len() > 30);
             assert!(*steps.last().unwrap() > 0.9 && *steps.last().unwrap() <= 1.0);
 
             let (pictures, heard) = read_back(&cut, size);
             assert!((45..=47).contains(&pictures.len()), "{}", pictures.len());
             assert_eq!(pictures[0].0, 0);
+            // The parts begin and end between two pictures, so some show for half as long.
+            let mut steps = pictures.windows(2).map(|two| two[1].0 - two[0].0);
+            assert!(steps.all(|step| step > FRAME / 3), "{pictures:?}");
             for (at, light) in &pictures {
                 let before = if *at < SECOND - 1000 {
                     at + SECOND / 2
@@ -412,10 +431,18 @@ mod tests {
                 assert!((is / was - 1.0).abs() < 0.1, "{at}: {is}, not {was}");
             }
         };
-        // Decoders make rows and columns up to a multiple of 16. The second size isn't one.
-        for size in [(320, 208), (606, 330)] {
-            std::thread::scope(|scope| scope.spawn(|| run(size)).join().unwrap());
-        }
+        // Decoders make rows and columns up to a multiple of 16. The second size isn't one. And
+        // which encoder Windows takes depends on the computer, so both have to do it right.
+        std::thread::scope(|scope| {
+            for (size, by_hardware) in [
+                ((320, 208), true),
+                ((320, 208), false),
+                ((606, 330), true),
+                ((606, 330), false),
+            ] {
+                scope.spawn(move || run(size, by_hardware));
+            }
+        });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

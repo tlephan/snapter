@@ -6,6 +6,7 @@
 - **Cut what doesn't belong:** a recording opens in a player. Select a part to cut it out, or to keep only that. The original stays as it is, so you can restore what you cut out at any time. Copy the result as a file, save it as MP4, or make a capture of a single frame to draw on.
 - Recordings are kept on this computer beside your captures. AI agents don't get them.
 - New command `snapter --record`, which starts a recording or stops it.
+- **Your captures are on the left** of the picture unless you choose otherwise. If you used 0.7.0, they stay where they are. To move them, choose *Settings → All captures panel*.
 
 ## 0.7.0 - 2026-12-25
 

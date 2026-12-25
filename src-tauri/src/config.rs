@@ -40,9 +40,9 @@ pub struct Settings {
     pub record_sound: bool,
     pub record_microphone: bool,
     pub record_pointer: bool,
-    /// Show the captures beside the open one: along the bottom of the window, or on its left.
+    /// Show the captures beside the open one: on its left, or along the bottom of the window.
     pub show_captures: bool,
-    /// "bottom" | "left"
+    /// "left" | "bottom"
     pub captures_position: String,
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
@@ -68,7 +68,7 @@ impl Default for Settings {
             // A video usually shows how something is done.
             record_pointer: true,
             show_captures: true,
-            captures_position: "bottom".into(),
+            captures_position: "left".into(),
             // The shortcuts work only while the app runs.
             close_to_tray: true,
             launch_at_startup: false,
@@ -82,8 +82,8 @@ impl Settings {
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
             self.theme = "system".into();
         }
-        if !matches!(self.captures_position.as_str(), "bottom" | "left") {
-            self.captures_position = "bottom".into();
+        if !matches!(self.captures_position.as_str(), "left" | "bottom") {
+            self.captures_position = "left".into();
         }
         let mut used = Vec::new();
         for (shortcut, default) in [
@@ -209,7 +209,7 @@ mod tests {
         assert_eq!(c.settings.theme, "dark");
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
-        assert_eq!(c.settings.captures_position, "bottom");
+        assert_eq!(c.settings.captures_position, "left");
         assert!(!c.settings.agent_access, "the user has to turn it on");
         assert!(!c.settings.record_microphone, "and this, too");
         assert!(c.settings.record_sound && c.settings.record_pointer);
@@ -229,7 +229,7 @@ mod tests {
         }
         .sanitized();
         assert_eq!(s.theme, "system");
-        assert_eq!(s.captures_position, "bottom");
+        assert_eq!(s.captures_position, "left");
         assert_eq!(s.capture_shortcut, "PrintScreen", "no modifier");
         assert_eq!(s.screen_shortcut, "", "off stays off");
         assert!(s.auto_copy, "a capture must go somewhere");
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn the_known_positions_of_the_captures_stay() {
-        for position in ["bottom", "left"] {
+        for position in ["left", "bottom"] {
             let settings = Settings {
                 captures_position: position.into(),
                 ..Default::default()

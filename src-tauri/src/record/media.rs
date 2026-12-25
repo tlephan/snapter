@@ -13,11 +13,12 @@ use std::sync::OnceLock;
 use windows::core::{s, w, Interface, GUID, HRESULT, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Media::MediaFoundation::{
-    eAVEncH264VProfile_High, CODECAPI_AVEncMPVGOPSize, ICodecAPI, IMFAttributes, IMFMediaBuffer,
-    IMFMediaType, IMFSample, IMFSinkWriter, IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM,
-    MFMediaType_Audio, MFMediaType_Video, MFNominalRange_16_235, MFTranscodeContainerType_MPEG4,
-    MFVideoFormat_H264, MFVideoFormat_NV12, MFVideoInterlace_Progressive, MFVideoPrimaries_BT709,
-    MFVideoTransFunc_709, MFVideoTransferMatrix_BT709, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE,
+    eAVEncH264VProfile_High, CODECAPI_AVEncMPVDefaultBPictureCount, CODECAPI_AVEncMPVGOPSize,
+    ICodecAPI, IMFAttributes, IMFMediaBuffer, IMFMediaType, IMFSample, IMFSinkWriter,
+    IMFSourceReader, MFAudioFormat_AAC, MFAudioFormat_PCM, MFMediaType_Audio, MFMediaType_Video,
+    MFNominalRange_16_235, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264, MFVideoFormat_NV12,
+    MFVideoInterlace_Progressive, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+    MFVideoTransferMatrix_BT709, MFSTARTUP_LITE, MF_E_INVALIDMEDIATYPE,
     MF_MT_ALL_SAMPLES_INDEPENDENT, MF_MT_AUDIO_AVG_BYTES_PER_SECOND, MF_MT_AUDIO_BITS_PER_SAMPLE,
     MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS, MF_MT_AUDIO_SAMPLES_PER_SECOND,
     MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE, MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE,
@@ -286,7 +287,8 @@ impl Writer {
         }
     }
 
-    fn start(
+    /// `create` with the encoder of the graphics card, if it has one, or with Windows' own.
+    pub fn start(
         path: &Path,
         size: (u32, u32),
         with_sound: bool,
@@ -316,7 +318,16 @@ impl Writer {
             media.SetUINT32(&MF_MT_AVG_BITRATE, bitrate(size))?;
             media.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
             let video = file.AddStream(&media)?;
-            file.SetInputMediaType(video, &nv12_type(size)?, None)?;
+            // No picture may build on a later one. The encoder would have to wait for that one, and
+            // Windows' own then makes the whole video start a picture late.
+            let in_order = attributes()?;
+            in_order.SetUINT32(&CODECAPI_AVEncMPVDefaultBPictureCount, 0)?;
+            let pictures = nv12_type(size)?;
+            file.SetInputMediaType(video, &pictures, &in_order)
+                .or_else(|err| {
+                    log::info!("the encoder chooses its own order of pictures: {err}");
+                    file.SetInputMediaType(video, &pictures, None)
+                })?;
             set_distance_of_key_frames(&file, video);
 
             let sound = if with_sound {

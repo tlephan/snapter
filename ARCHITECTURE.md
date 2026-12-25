@@ -77,7 +77,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `history.ts` | Undo and redo: a list of documents that share what didn't change. Quick changes of the same kind (dragging a slider) are one step. |
 | `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
 | `view.ts` | Zoom and position of the picture. |
-| `filmstrip.ts` | The captures along the bottom or on the left (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
+| `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
@@ -106,7 +106,7 @@ All coordinates in `capture/` are physical pixels on the virtual desktop: the th
 
 A recording isn't lost when the app quits, Windows shuts down or the disk is nearly full: the file is completed first (`Writes`, `Session::end_now`). Only a crash or a power cut leaves a file that can't be played; its folder has no `image.png`, so it isn't listed.
 
-The MP4 is written by Media Foundation, which is part of Windows, with the encoder of the graphics card if it has one. Its libraries are loaded when they are needed (`media.rs` → `Api`): an N edition of Windows doesn't have them, and Snapter wouldn't start there if it were linked to them.
+The MP4 is written by Media Foundation, which is part of Windows, with the encoder of the graphics card if it has one, or else Windows' own. Both are told not to build pictures on later ones: Windows' own would then start every video a picture late. Its libraries are loaded when they are needed (`media.rs` → `Api`): an N edition of Windows doesn't have them, and Snapter wouldn't start there if it were linked to them.
 
 The recorded file never changes. What is cut out is in `edits.json`, as `cuts` in milliseconds, and the page skips it while playing. *Copy* and *Save* send the parts to keep. Without cuts, that is the file itself. With cuts, `export.rs` decodes it and encodes the parts again, because a video can only be split without that every two seconds. The result is kept beside the recording as `… (cut).mp4`, since what is on the clipboard is only a path.
 

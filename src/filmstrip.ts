@@ -1,4 +1,4 @@
-// The captures along the bottom or on the left, newest first. "All captures" shows them over the
+// The captures on the left or along the bottom, newest first. "All captures" shows them over the
 // whole window.
 
 import { previewUrl } from "./api";
