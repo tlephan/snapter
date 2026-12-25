@@ -13,7 +13,7 @@
           <button id="btn-capture" class="btn primary" type="button" data-icon="camera"><span>Capture</span></button>
           <button id="btn-capture-menu" class="btn primary" type="button" data-icon="chevron" popovertarget="capture-menu" aria-label="More ways to capture" title="More ways to capture"></button>
         </div>
-        <button id="btn-record" class="btn quiet" type="button"></button>
+        <button id="btn-record" class="btn quiet windows-only" type="button"></button>
         <button id="btn-canvas" class="btn quiet" type="button" data-icon="canvas" title="New blank canvas (Ctrl+N)"><span>Canvas</span></button>
         <div id="tools" class="tools" role="toolbar" aria-label="Drawing tools"></div>
         <div class="actions">
@@ -35,7 +35,7 @@
             <button id="btn-crop-cancel" class="btn" type="button">Cancel</button>
             <button id="btn-crop-apply" class="btn primary" type="button">Crop</button>
           </div>
-          <div id="player" class="player" hidden>
+          <div id="player" class="player windows-only" hidden>
             <video id="video" crossorigin="anonymous" preload="auto" disablepictureinpicture aria-label="The open recording"></video>
             <div class="player-bar">
               <button id="btn-play" class="btn icon-btn" type="button"></button>
@@ -58,7 +58,7 @@
             <p class="muted">Drag to take an area, click to take a window, or press Enter for the whole screen.</p>
             <div class="row">
               <button id="btn-empty-capture" class="btn primary" type="button" data-icon="camera">Capture now</button>
-              <button id="btn-empty-record" class="btn" type="button" data-icon="record">Record a video</button>
+              <button id="btn-empty-record" class="btn windows-only" type="button" data-icon="record">Record a video</button>
               <button id="btn-empty-open" class="btn" type="button" data-icon="image">Open a picture…</button>
             </div>
           </div>
@@ -104,7 +104,7 @@
             <p id="info-details" class="muted small"></p>
             <p id="info-hint" class="muted small"></p>
           </div>
-          <div id="panel-recording" hidden>
+          <div id="panel-recording" class="windows-only" hidden>
             <div class="field">
               <span class="label" id="part-label">Selected part<output id="part-length"></output></span>
               <div class="item-actions" role="group" aria-labelledby="part-label">
@@ -145,7 +145,7 @@
       <button type="button" role="menuitem" data-mode="area" data-delay="5"><span>In 5 seconds</span></button>
       <button type="button" role="menuitem" data-mode="area" data-delay="10"><span>In 10 seconds</span></button>
       <hr />
-      <button type="button" role="menuitem" id="menu-record"><span>Record a video</span><kbd data-shortcut="recordShortcut"></kbd></button>
+      <button type="button" role="menuitem" id="menu-record" class="windows-only"><span>Record a video</span><kbd data-shortcut="recordShortcut"></kbd></button>
       <button type="button" role="menuitem" id="menu-canvas"><span>New blank canvas</span><kbd>Ctrl+N</kbd></button>
       <button type="button" role="menuitem" id="menu-open"><span>Open a picture…</span><kbd>Ctrl+O</kbd></button>
       <button type="button" role="menuitem" id="menu-paste"><span>Paste a picture</span><kbd>Ctrl+V</kbd></button>
@@ -182,7 +182,7 @@
               <button class="btn icon-btn shortcut-off" type="button" data-icon="x" title="Turn off" aria-label="Turn off the shortcut to capture the same area again"></button>
             </div>
           </div>
-          <div class="field shortcut-field" data-setting="recordShortcut">
+          <div class="field shortcut-field windows-only" data-setting="recordShortcut">
             <span class="label">Start or stop a recording</span>
             <div class="row">
               <button class="btn shortcut-key" type="button" aria-label="Shortcut to start or stop a recording"></button>
@@ -190,7 +190,7 @@
             </div>
           </div>
           <p id="shortcut-note" class="note" role="status" hidden></p>
-          <p id="snipping-note" class="note" hidden>
+          <p id="snipping-note" class="note windows-only" hidden>
             Windows opens its Snipping Tool with Print Screen. To use the key here, turn that off in
             <button id="btn-keyboard-settings" class="link-btn" type="button">Windows keyboard settings</button>.
           </p>
@@ -213,7 +213,7 @@
           </label>
         </section>
 
-        <section>
+        <section class="windows-only">
           <h3>In a recording</h3>
           <label class="toggle">
             <span>Computer sound<small>Everything the computer plays, also from other apps.</small></span>
@@ -256,7 +256,7 @@
           </label>
         </section>
 
-        <section>
+        <section class="windows-only">
           <h3>AI agents</h3>
           <label class="toggle">
             <span>Let AI agents get your captures<small>Agents such as Claude Code can then run snapter-cli to read your captures, or ask you for a new one.</small></span>

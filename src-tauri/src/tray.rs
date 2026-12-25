@@ -1,5 +1,5 @@
 //! Notification-area (system tray) icon: left click opens the window, right click shows a menu
-//! that can also start a capture.
+//! that can also start a capture. In the menu bar of a Mac, any click shows the menu.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -9,6 +9,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{AppHandle, Emitter, Manager, Wry};
 
 use crate::capture::{self, Mode};
+use crate::platform;
 use crate::record;
 use crate::reveal_main_window;
 
@@ -48,27 +49,28 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &format!("Capture in {seconds} seconds"),
         )?)?;
     }
-    let record = item(MENU_RECORD, RECORD)?;
+    if platform::CAN_RECORD {
+        let record = item(MENU_RECORD, RECORD)?;
+        menu.append_items(&[&PredefinedMenuItem::separator(app)?, &record])?;
+        app.manage(RecordItem(record));
+    }
     menu.append_items(&[
-        &PredefinedMenuItem::separator(app)?,
-        &record,
         &PredefinedMenuItem::separator(app)?,
         &item(MENU_OPEN, "Open Snapter")?,
         &item(MENU_QUIT, "Quit")?,
     ])?;
 
-    app.manage(RecordItem(record));
-
     let mut builder = TrayIconBuilder::with_id(TRAY)
         .tooltip(TOOLTIP)
         .menu(&menu)
-        .show_menu_on_left_click(false)
+        .show_menu_on_left_click(platform::TRAY_OPENS_MENU)
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => reveal_main_window(app),
             MENU_QUIT => request_quit(app),
             MENU_RECORD => record::toggle(app, true),
             other => {
                 if let Some((mode, delay)) = capture_of(other) {
+                    let delay = delay.max(platform::MENU_FADE);
                     capture::start(app, capture::Request::from_app(mode, delay));
                 }
             }
@@ -80,7 +82,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
                 ..
             } = event
             {
-                reveal_main_window(tray.app_handle());
+                if !platform::TRAY_OPENS_MENU {
+                    reveal_main_window(tray.app_handle());
+                }
             }
         });
     if let Some(icon) = app.default_window_icon() {

@@ -3,11 +3,9 @@
 //! What the user waits for comes first. The editor gets the pixels straight from memory; making
 //! the PNG, copying it and writing it to the library happen after that, on the same thread.
 
-mod overlay;
-mod screen;
+mod look;
 mod select;
 
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -15,23 +13,16 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
-use windows::Win32::Graphics::Dwm::DwmFlush;
-use windows::Win32::UI::HiDpi::{
-    SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-};
 
-use crate::clipboard;
 use crate::error::{AppError, AppResult};
 use crate::library::{CaptureInfo, Kind};
 use crate::pixels::Pixels;
+use crate::platform::screen::{all_screens, screen_under_pointer, Snapshot};
+use crate::platform::{self, clipboard, overlay};
 use crate::{reveal_main_window, AppState, MAIN_WINDOW};
-use overlay::Purpose;
-use screen::Snapshot;
-use select::Selection;
 
-pub use overlay::take_keyboard;
-pub use screen::{all_screens, copy_screens, from_win, monitors, Dib, Pointer};
-pub use select::{Monitor, Point, Rect};
+pub use look::{Look, Purpose, CELLS};
+pub use select::{Monitor, Point, Rect, Selection, Selector, WindowInfo};
 
 /// There is a new capture; its pixels can be loaded already.
 pub const EVENT_CAPTURED: &str = "capture:new";
@@ -149,6 +140,9 @@ pub fn start(app: &AppHandle, request: Request) {
                 Ok(None) => {}
                 Err(err) => {
                     log::error!("the capture failed: {err}");
+                    if err.needs_the_user() {
+                        reveal_main_window(&app);
+                    }
                     let _ = app.emit(
                         EVENT_STORED,
                         Stored {
@@ -204,12 +198,6 @@ fn wait(
     request
 }
 
-/// Coordinates in real pixels on every screen, whatever its scaling. For this thread only.
-pub fn see_real_pixels() {
-    // SAFETY: a plain call.
-    unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
-}
-
 /// Has the user pick what to record: the area, and the title if it is a window. None: canceled,
 /// or a capture is being taken. The thread must see real pixels.
 pub fn pick_for_recording() -> AppResult<Option<(Rect, String)>> {
@@ -217,13 +205,13 @@ pub fn pick_for_recording() -> AppResult<Option<(Rect, String)>> {
         return Ok(None);
     };
     let started = Instant::now();
-    let shot = Rc::new(Snapshot::take(all_screens(), false)?);
+    let shot = Snapshot::take(all_screens(), false)?;
     let picked = overlay::select(shot, started, Purpose::Recording)?;
     Ok(picked.map(|selection| (selection.rect, selection.title.unwrap_or_default())))
 }
 
 fn take(app: &AppHandle, mut request: Request) -> AppResult<Option<(CaptureInfo, Arc<Pixels>)>> {
-    see_real_pixels();
+    platform::see_real_pixels();
     let mut hidden = request.hide_window && hide_main_window(app);
     if !request.delay.is_zero() {
         let (sender, newer) = mpsc::channel();
@@ -276,13 +264,13 @@ fn pick(app: &AppHandle, mode: Mode, for_agent: bool) -> AppResult<Option<(Selec
     // Only what is needed: copying the screens is the slowest part of a capture.
     let at_once = match mode {
         Mode::Area => None,
-        Mode::Screen => Some(screen::screen_under_pointer()),
+        Mode::Screen => Some(screen_under_pointer()),
         Mode::Repeat => area_to_repeat(config.last_area, &everything),
     };
-    let shot = Rc::new(Snapshot::take(
+    let shot = Snapshot::take(
         at_once.unwrap_or(everything),
         config.settings.include_pointer,
-    )?);
+    )?;
     let grabbed = started.elapsed();
     let selection = match at_once {
         Some(rect) => Some(Selection { rect, title: None }),
@@ -404,13 +392,7 @@ pub fn hide_main_window(app: &AppHandle) -> bool {
     };
     let showing = window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(false);
     if showing && window.hide().is_ok() {
-        // Its fade-out is turned off (`window_state.rs`), so it is gone after the next frame.
-        // One more for the windows below it to paint themselves.
-        for _ in 0..3 {
-            // SAFETY: a plain call; it returns after the window manager drew a frame.
-            let _ = unsafe { DwmFlush() };
-        }
-        std::thread::sleep(Duration::from_millis(60));
+        platform::wait_until_hidden();
     }
     showing
 }

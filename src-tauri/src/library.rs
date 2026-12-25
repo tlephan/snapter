@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 use crate::error::{AppError, AppResult};
 use crate::paths::write_atomic;
 use crate::pixels::Pixels;
-use crate::recycle::recycle;
+use crate::platform::recycle::recycle;
 
 const IMAGE: &str = "image.png";
 const INFO: &str = "info.json";
@@ -292,7 +292,8 @@ impl Library {
         Ok(captures.filter(is_wanted).take(limit).collect())
     }
 
-    /// Moves a capture to the Recycle Bin. It stays if Windows would delete it for good.
+    /// Moves a capture to the Recycle Bin (the Trash on a Mac). It stays if the system would delete it
+    /// for good.
     pub fn delete(&self, id: &str) -> AppResult<()> {
         recycle(&self.folder(id)?)
     }

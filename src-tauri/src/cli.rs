@@ -166,6 +166,8 @@ mod tests {
         );
     }
 
+    /// Only Windows gives arguments as text of its own kind.
+    #[cfg(windows)]
     #[test]
     fn arguments_that_are_not_text_are_refused_too() {
         use std::os::windows::ffi::OsStringExt;

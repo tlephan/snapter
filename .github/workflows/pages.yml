@@ -5,9 +5,9 @@
 name: Pages
 
 on:
-  push:
-    branches: [main]
-    paths: ["docs/**", ".github/workflows/pages.yml"]
+  # push:
+  #   branches: [main]
+  #   paths: ["docs/**", ".github/workflows/pages.yml"]
   workflow_dispatch:
 
 # One deployment at a time. One that has started is left to finish.

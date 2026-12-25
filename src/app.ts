@@ -20,6 +20,7 @@ import {
   type Fill,
   type LineStyle,
 } from "./model";
+import { adapt, isCommand, local } from "./platform";
 import { FRAME, Player } from "./player";
 import { flatten, thumbnail, type Images } from "./render";
 import { Saver } from "./saver";
@@ -104,6 +105,7 @@ export class App {
   });
 
   async start(): Promise<void> {
+    adapt();
     // First, so that nothing is missed while the rest loads.
     let ready = () => {};
     const started = new Promise<void>((resolve) => (ready = resolve));
@@ -260,7 +262,7 @@ export class App {
 
   private async deleteCapture(id: string): Promise<void> {
     try {
-      if (await this.recycle(id)) toast("Moved to the Recycle Bin");
+      if (await this.recycle(id)) toast(local("Moved to the Recycle Bin"));
     } catch (err) {
       toast(errorText(err), { kind: "error" });
     }
@@ -292,7 +294,7 @@ export class App {
       void api.log("warn", `couldn't delete old captures: ${errorText(err)}`);
     }
     if (count > 0) {
-      this.say(`Moved ${count} old ${count === 1 ? "capture" : "captures"} to the Recycle Bin`);
+      this.say(local(`Moved ${count} old ${count === 1 ? "capture" : "captures"} to the Recycle Bin`));
       void api.log("info", `moved ${count} old capture(s) to the Recycle Bin`);
     }
     window.setTimeout(() => void this.deleteOld(), OLD_INTERVAL);
@@ -567,7 +569,7 @@ export class App {
       }
       toast("There is no picture on the clipboard.");
     } catch {
-      toast("Press Ctrl+V to paste the picture.");
+      toast(local("Press Ctrl+V to paste the picture."));
     }
   }
 
@@ -753,7 +755,7 @@ export class App {
     // Ctrl+R and F5 would load the page again, in the middle of a drawing or a text. On the way down,
     // because the text box and the dialog keep their keys to themselves.
     const keepPage = (e: KeyboardEvent) => {
-      const isReload = e.key === "F5" || (e.ctrlKey && (e.code === "KeyR" || e.key.toLowerCase() === "r"));
+      const isReload = e.key === "F5" || (isCommand(e) && (e.code === "KeyR" || e.key.toLowerCase() === "r"));
       if (isReload) e.preventDefault();
     };
     document.addEventListener("keydown", keepPage, { capture: true });
@@ -783,7 +785,7 @@ export class App {
   }
 
   private onCommandKey(e: KeyboardEvent): boolean {
-    if (!e.ctrlKey || e.altKey) return false;
+    if (!isCommand(e) || e.altKey) return false;
     const { editor } = this;
     // By position for Z and Y would be wrong on other layouts, so by letter.
     const actions: Record<string, () => void> = {
@@ -992,7 +994,7 @@ export class App {
     for (const [id, title] of [["btn-copy", `Copy the ${thing} (Ctrl+C)`], ["btn-save", `Save as ${format} (Ctrl+S)`]] as const) {
       const button = byId<HTMLButtonElement>(id);
       button.disabled = !isAny || this.isExporting;
-      button.title = title;
+      button.title = local(title);
     }
     for (const button of document.querySelectorAll<HTMLButtonElement>(".tool")) {
       button.disabled = !isOpen;
@@ -1052,7 +1054,7 @@ export class App {
       const info = this.openId ? this.strip.info(this.openId) : undefined;
       byId("info-title").textContent = info?.title || (info?.canvas ? "Canvas" : "Capture");
       byId("info-hint").textContent = info?.canvas
-        ? "Press Ctrl+V to put a picture on it, as many as you like. Then pick a tool above to draw."
+        ? local("Press Ctrl+V to put a picture on it, as many as you like. Then pick a tool above to draw.")
         : "Pick a tool above, or click something you drew to change it.";
       byId("info-details").textContent = info ? `${info.width} × ${info.height}, ${shortDate(info.created)}` : "";
       return;

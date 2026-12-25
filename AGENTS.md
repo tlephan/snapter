@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on this repository.
 
-Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
+Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows and macOS. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos; ScreenCaptureKit and AppKit on macOS) and a framework-free TypeScript editor built with Vite. macOS gets its features one after the other: it has no recording and nothing for AI agents yet. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
 
 ## Commands
 
@@ -22,7 +22,8 @@ npm run app:build      # release build + installer (renamed by scripts/rename-in
 - Build output goes to `target/` at the project root, set in `.cargo/config.toml`. Keep that setting.
 - When piping cargo output, check `${PIPESTATUS[0]}`: the pipe's exit code hides build failures.
 - Debug builds of this crate use `opt-level = 1`, because pixel loops are far too slow without. Measure speed only in release builds.
-- Tauri is pinned to major version 2. Keep the `windows` crate at the version Tauri uses, so it is built once.
+- Tauri is pinned to major version 2. Keep the `windows` and `objc2` crates at the versions Tauri uses, so they are built once.
+- The macOS app can only be linked, tested and run on a Mac. Without one, the job *Rust on macOS* of the CI workflow is the check: run it by hand on your branch.
 
 ## Definition of done
 
@@ -31,11 +32,11 @@ Before you report a change as finished:
 1. `npm run typecheck`, `npm run build` and `npm test` pass.
 2. `npm run test:rust` passes with **zero compiler warnings**, and so do `cargo clippy --all-targets -- -D warnings` and `cargo fmt -- --check`.
 3. New Rust logic has unit tests next to it. New UI logic goes in pure functions with a `src/<module>.test.ts` (Vitest runs in Node without a page). What needs the page is tested through `src/test-page.ts`.
-4. Changes to the overlay, recording, the clipboard, the shortcuts or `snapter-cli` were tried in the running app: unit tests don't cover Windows' side.
+4. Changes to the overlay, recording, the clipboard, the shortcuts or `snapter-cli` were tried in the running app, on each system they are for: unit tests don't cover the system's side. Say so if you couldn't.
 5. If you changed the installer, bundling or the version, `npm run app:build` works.
 6. README.md and ARCHITECTURE.md still describe reality, and user-visible changes have a line under `## Unreleased` in CHANGELOG.md.
 
-The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows, all with `--profile ci` (`src-tauri/Cargo.toml`), which compiles faster than `dev`.
+The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows. A Mac lints and tests the code for macOS. All use `--profile ci` (`src-tauri/Cargo.toml`), which compiles faster than `dev`.
 
 ## Safety rules for local testing
 
@@ -49,13 +50,14 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 
 ## Invariants: don't break these
 
+- **What differs between the systems is in `platform/`,** with the same names in `windows/` and `macos/` (`platform/mod.rs` lists them), and in `src/platform.ts` for the page. No `#[cfg(windows)]` elsewhere for something that belongs there. `record/` and `agent/` are Windows code until macOS has them.
 - **The key press comes first.** Nothing may delay the overlay, and the editor gets the pixels before anything is encoded or written. Don't move capture or picking into the page.
 - **`image.png` is written once**, and so are the pictures on a canvas (`picture-1.png` and so on). Edits live in `edits.json`. Don't bake them into the image. A picture's file stays when it is removed from the canvas: undo needs it. A recorded video is written once, too; cuts are edits.
 - **Older `edits.json` files must open.** Unknown or broken items are left out, not fatal.
 - **No data loss.** Every edit goes through `Saver`. Quitting goes through `tray::request_quit`, which asks the page to save; writes in Rust are counted in `Writes`, so exiting waits for them. Files that get replaced use `paths::write_atomic`.
 - **The overlay must always be able to close.** It covers every screen: `Esc`, losing focus and a change of the screens all end it. Don't let it wait for anything else.
 - **A recording is never lost, and never a surprise.** Quitting and shutting down complete the file first. The microphone is off until the user turns it on. The bar, the frame and the countdown stay out of the picture, and the bar doesn't take the keyboard while it records.
-- **Physical pixels** everywhere in `capture/` and `record/`. Their threads set their own DPI awareness.
+- **Physical pixels** everywhere in `capture/` and `record/` (on macOS those of the sharpest screen, see `platform/macos/screen.rs`). Their threads set their own DPI awareness.
 - **What you see is what you get.** The editor, copies, saved files and previews all draw through `render.ts`.
 - **Blur removes information** from the copied and saved picture. It must stay below the other items, but above the pictures on a canvas, and be computed from the capture with those pictures on it, never be only a visual effect in the page. It replaces the pixels it hides: drawn on top, a blur of a see-through picture would leave it readable. `BlurCache` is for the screen only.
 - **Local only.** No network calls, telemetry, or remote fonts, scripts or images. Don't loosen the CSP or widen `capabilities/default.json`. The CSP names the app's own scheme for previews and recordings, and nothing else. Plugins are used from Rust only.
@@ -63,7 +65,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, return or start a recording, or capture anything the user didn't pick. The app checks the setting for every request.
 - **`snapter-cli --help` is the interface.** Agents learn from it what they can do, so keep it complete, in plain ASCII, and the exit codes stable.
 - **Ids from the page are checked** (`library::is_id`) before they become a path. The page never sends a file path.
-- **Deleting goes to the Recycle Bin,** or fails (`recycle.rs`). Never delete a capture for good.
+- **Deleting goes to the Recycle Bin** or the Trash, or fails (`platform/…/recycle.rs`). Never delete a capture for good.
 - **Logs** never contain window titles, captured text or images.
 
 ## Code conventions
@@ -75,7 +77,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - Structs shared with the UI use `#[serde(rename_all = "camelCase")]` and match `src/types.ts`.
 
 **TypeScript / UI**
-- Strict mode, no UI framework, no new runtime dependencies without a strong reason. The script bundle is about 28 KB gzipped; keep it small.
+- Strict mode, no UI framework, no new runtime dependencies without a strong reason. The script bundle is about 29 KB gzipped; keep it small.
 - Items and documents are never changed in place; undo relies on it.
 - Styling: use the CSS custom properties in `styles.css`, support light and dark, and respect `prefers-reduced-motion`.
 - UI text is plain, sentence case, and short.
@@ -83,7 +85,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 ## Common tasks
 
 - **Version bump:** `package.json`, `package-lock.json` (both root entries), `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. The next build updates `src-tauri/Cargo.lock`; commit that too, or CI fails. In CHANGELOG.md, rename `## Unreleased` to `## <version> - <date>` and add a new, empty one. The landing page (`docs/index.html`) names no version: after the release build, copy the new installer over `docs/snapter_x64-setup.exe`, and correct the size on the page if it changed. Pushing `docs/` to `main` publishes it on GitHub Pages (`pages.yml`).
-- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) runs the checks of `ci.yml` and builds the installer at the same time, then creates a draft release if both succeed. A run by hand on `main` in the week before makes it faster: it keeps the compiled dependencies. Publishing it is up to the user.
+- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) runs the checks of `ci.yml` and builds the installers for Windows and macOS, all at the same time, then creates a draft release with both if everything succeeds. A run by hand on `main` in the week before makes it faster: it keeps the compiled dependencies. Publishing it is up to the user.
 - **App icons:** edit `app-icon.svg`, then run `npx tauri icon app-icon.svg`. Delete the generated `android/` and `ios/` folders.
 - **A tool, a setting, a command or a CLI option:** follow *Extending* in ARCHITECTURE.md.
 

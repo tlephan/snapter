@@ -1,14 +1,14 @@
 # Architecture
 
-Snapter is a screenshot app for Windows with a simple editor, which also records videos. One Rust process captures and records the screen, lets the user pick an area, and owns the files; a WebView2 page is the editor. This document explains how the pieces fit together, the main flows, and why some less obvious choices were made. For features, see [README.md](README.md). The structure follows Stickyboard, its sibling app.
+Snapter is a screenshot app for Windows and macOS with a simple editor. On Windows, it also records videos. One Rust process captures and records the screen, lets the user pick an area, and owns the files; a page in the system's web view (WebView2, or WebKit on a Mac) is the editor. Where nothing else is said, this document describes Windows; *Two systems* says what is different on a Mac. This document explains how the pieces fit together, the main flows, and why some less obvious choices were made. For features, see [README.md](README.md). The structure follows Stickyboard, its sibling app.
 
 ## Goals that shape the design
 
 | Goal | Consequence |
 | --- | --- |
-| **Fast from the key press** | Capturing and picking are plain Win32 and GDI in Rust; no page is involved until there is something to edit. The app stays in the tray with its window loaded, so the editor only has to draw. Pixels reach it from memory, before any file is written. |
+| **Fast from the key press** | Capturing and picking are the system's own functions, called from Rust (Win32 and GDI on Windows); no page is involved until there is something to edit. The app stays in the tray with its window loaded, so the editor only has to draw. Pixels reach it from memory, before any file is written. |
 | **Simple** | One key for areas, windows and screens. One window, one row of tools, one panel. |
-| **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. What gets deleted, by the user or because it is old, goes to the Recycle Bin. |
+| **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. What gets deleted, by the user or because it is old, goes to the Recycle Bin, or the Trash on a Mac. |
 | **100% local and private** | No network code, a strict CSP, and all data in one folder under the user profile. AI agents get nothing until the user allows it, and then only finished pictures. |
 
 ## Overview
@@ -22,7 +22,7 @@ Snapter is a screenshot app for Windows with a simple editor, which also records
 │  │                              │   events        │              │                   │ │
 │  │ capture/  overlay, screens   ├────────────────►│ editor.ts ── render.ts, model.ts │ │
 │  │ record/   bar, video, sound  │                 │ player.ts ── cuts.ts             │ │
-│  │ pixels.rs, clipboard.rs      │   capture://    │ filmstrip.ts, settings.ts        │ │
+│  │ platform/ one per system     │   capture://    │ filmstrip.ts, settings.ts        │ │
 │  │ library.rs, config.rs        ├────────────────►│ previews (<img>), <video>        │ │
 │  │ shortcuts.rs, tray.rs        │                 └──────────────────────────────────┘ │
 │  └──────────────────────────────┘                                                      │
@@ -39,21 +39,24 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | --- | --- |
 | `lib.rs` | Entry point: parses the CLI, builds Tauri (plugins, commands, window events, the scheme for previews and videos, the navigation guard) and owns `AppState`. On exit it waits up to 10 s for writes in progress (`Writes`). |
 | `capture/mod.rs` | One capture from start to end, on a thread of its own: hide the window, freeze the screens, pick, hand the pixels to the editor, then encode, copy and store. |
-| `capture/screen.rs` | `Snapshot`: a picture of the screens (one GDI `BitBlt`), the monitors and their scaling, and the open windows with their titles. |
 | `capture/select.rs` | What the pointer means while picking: window under it, drag, screen. Pure, with tests. |
-| `capture/overlay.rs` | The full-screen window that shows the frozen picture, the lit target, the magnifier and the hint. |
+| `capture/look.rs` | What the overlay shows and where: the lit target, the magnifier, the hint. The same on both systems. Pure, with tests. |
 | `record/mod.rs` | One recording from start to end: pick, the bar, the recorder, and what becomes of it. `Session` holds what the buttons do, apart from the windows, so it can be tested. |
 | `record/bar.rs` | The bar, the frame around the area and the countdown: plain Win32 windows that Windows leaves out of every picture of the screen. |
 | `record/recorder.rs`, `record/frames.rs` | The loop that writes 30 pictures a second, and where they come from: desktop duplication, or GDI where that doesn't work. |
 | `record/sound.rs` | What the computer plays and the microphone (WASAPI), put in place by the time it was heard, and mixed. |
 | `record/media.rs`, `record/nv12.rs` | MP4 files with Media Foundation; the pictures in the format that encoders take. |
 | `record/clock.rs`, `record/export.rs` | The time without the pauses; a recording without what was cut out, as a new file. |
-| `paint.rs` | Drawing with GDI, shared by the overlay and the bar. |
+| `platform/` | What is different on each system, under the same names: `windows/` and `macos/`. The rest of the app uses `platform::…`. See *Two systems*. |
+| `platform/…/screen.rs` | `Snapshot`: a picture of the screens (one GDI `BitBlt`), the monitors and their scaling, and the open windows with their titles. |
+| `platform/…/overlay.rs` | The full-screen window that shows the frozen picture and what `look.rs` says. |
+| `platform/…/clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). |
+| `platform/…/recycle.rs` | Moves a folder to the Recycle Bin. Windows asks it before it deletes something, and it refuses what would be deleted for good. |
+| `platform/…/save_dialog.rs`, `platform/…/shortcuts.rs` | The system's *Save as* dialog; the default shortcuts, and who else uses Print Screen. |
+| `platform/windows/paint.rs` | Drawing with GDI, shared by the overlay and the bar. |
 | `pixels.rs` | An RGBA image: PNG and JPEG encoding, the clipboard bitmap (`CF_DIB`) and previews. |
-| `clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). |
 | `library.rs` | The captures on disk, one folder each. Ids come from the page, so anything that isn't exactly an id is refused. |
-| `recycle.rs` | Moves a folder to the Recycle Bin. Windows asks it before it deletes something, and it refuses what would be deleted for good. |
-| `save_dialog.rs` | The Windows *Save as* dialog, and file names made from window titles. |
+| `save_dialog.rs` | File names made from window titles, for the *Save as* dialog. |
 | `commands.rs` | The IPC surface. Thin; anything that encodes, reads or writes runs on a blocking thread. |
 | `config.rs` | `config.json`: settings, tool styles, window placement, last area. Tolerant of unknown and missing keys; written atomically. |
 | `shortcuts.rs` | System-wide shortcuts, stored as text such as `Ctrl+PrintScreen`. Picks free ones on the first start and reports the ones another app uses. |
@@ -80,9 +83,24 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `view.ts` | Zoom and position of the picture. |
 | `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
+| `platform.ts` | What is different on a Mac: Command for Ctrl, a few words, and hiding what it can't do yet (`.windows-only`). |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
 `*.test.ts` files test the module next to them. The ones that need a page start with `// @vitest-environment happy-dom` and load the real `index.html` through `test-page.ts`.
+
+## Two systems
+
+`platform/mod.rs` lists what each system has to provide, and picks `windows/` or `macos/` when the app is compiled. Everything else is shared: what the pointer means while picking (`select.rs`), what the overlay shows (`look.rs`), the library, the settings and the page. macOS gets its features one after the other. `record/` and `agent/` are still Windows code, so `platform/macos/` has stand-ins of the same names that do nothing, and the page hides their controls.
+
+What is different on a Mac:
+
+- **Pictures** come from ScreenCaptureKit (`SCScreenshotManager`), one for each screen, which needs macOS 14. The user has to allow it once (*Screen & System Audio Recording*), and the app has to start again after that. Until then a capture fails with `ScreenNotAllowed`, and the window shows with the message.
+- **Coordinates.** macOS measures in points, and a point has two pixels on one screen and one on another, so there are no physical pixels that fit all of them. `capture/` gets the pixels of the sharpest screen instead (`Snapshot::unit` for a point). A cut from a single screen has that screen's real pixels again.
+- **The overlay** is a panel for each screen, because a window can't be on two. The panels don't make Snapter the active app. What is on them are layers that the graphics card puts together, so there is no partial redraw. All of it runs on the main thread, and `select` waits for it on the thread of the capture.
+- **The clipboard** gets the image as PNG, marked for this Mac only: Universal Clipboard would hand it to other devices.
+- **Deleting** goes to the Trash. **The tray** is an icon in the menu bar, and a click opens its menu. A capture from there waits a moment (`MENU_FADE`), or the menu would be in it.
+- **Quitting** from the app's menu, with Command+Q or from the icon in the menu bar goes through `tray::request_quit`. *Quit* in the Dock and logging out don't: the app only learns of them when it is ending. It still waits for files that are being written, but an edit of the last moment can be lost.
+- **The installer** is a `.dmg` for Apple chips (`tauri.macos.conf.json`). It has no signature that Apple knows, so macOS refuses the first start until the user allows it, and may ask for the screen again after an update.
 
 ## Key flows
 
@@ -94,7 +112,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 4. The selected pixels go into `AppState::newest`, and `capture:new` tells the page. The page asks for them (`load_image`), draws, and then has the window shown (`show_window`), so the capture before it never flashes by. If the page is too slow, the window shows after 1.5 s anyway.
 5. Meanwhile the capture thread encodes the PNG, puts it on the clipboard, and writes `image.png` and `thumb.png`. `capture:stored` then tells the page, which loads the preview or shows what went wrong. Once `image.png` is there and the page has the pixels, `newest` lets go of them: the app is in the tray most of the time.
 
-All coordinates in `capture/` are physical pixels on the virtual desktop: the thread is per-monitor DPI aware, so screens with different scaling just work. They can be negative.
+On Windows, all coordinates in `capture/` are physical pixels on the virtual desktop: the thread is per-monitor DPI aware, so screens with different scaling just work. They can be negative.
 
 ### Recording a video
 
@@ -148,14 +166,14 @@ On the first start `choose_free` takes the first default that can be registered.
 ## IPC
 
 - **Images are raw bytes**, with their size in `x-width` and `x-height` headers. As JSON they would be several times larger. `load_image` answers with the width and height as two 32-bit numbers, then RGBA.
-- **Previews** are ordinary images from the app's own scheme, `http://capture.localhost/<id>?v=<n>`, answered by `lib.rs` → `preview`. `v` changes when the preview does.
+- **Previews** are ordinary images from the app's own scheme, `http://capture.localhost/<id>?v=<n>` (on a Mac `capture://localhost/…`), answered by `lib.rs` → `preview`. `v` changes when the preview does.
 - **Recordings** come from `http://capture.localhost/video/<id>`, answered by `lib.rs` → `video` in parts of at most 4 MB, as the player asks for them (`Range`). Only the app's own page may read their pixels, for *Picture of this frame*.
 - **Events** from Rust: `capture:new`, `capture:stored`, `recording:active`, `recording:failed`, `recording:progress` (while cutting), `settings:changed` (by the recording bar), `agent:draw`, `app:hidden`, `app:quit-requested`.
 
 ## Data on disk
 
 ```text
-%USERPROFILE%\.snapter\          (or SNAPTER_HOME)
+%USERPROFILE%\.snapter\          (or SNAPTER_HOME; on a Mac ~/.snapter)
 ├── config.json
 ├── library\<yyyymmdd-HHMMSS-mmm[-n]>\
 │   ├── image.png    written once
@@ -185,11 +203,11 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders. On a Mac: cutting out of pictures of two screens with different scaling, what keys and the pointer do on the overlay, and what the magnifier shows, without the screen itself.
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
-- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running.
+- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running. On a Mac also: the question for the screen, the overlay over a program in full screen, and that the keyboard goes back to that program.
 
-GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. Those are three jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installer there too, with MSVC, by hand or for a version tag, and runs the jobs of `ci.yml` beside it. Every push to `main` keeps the compiled dependencies of those jobs for the next runs; those of the installer are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
+GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. A Mac (`macos-latest`) lints and tests the same code for macOS. Those are four jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installers for Windows (with MSVC) and macOS at the same time, by hand or for a version tag, and runs the jobs of `ci.yml` beside them. For a tag, a draft release gets both installers if everything succeeded. Every push to `main` keeps the compiled dependencies of the checks for the next runs; those of the installers are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
 ## Extending
 
@@ -198,4 +216,5 @@ GitHub runs both kinds of tests, the lints and the format check for every pull r
 - **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
 - **A command-line option:** `cli.rs` (parser, help and tests) and the README.
 - **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.
-- **Another OS:** `capture/`, `record/`, `paint.rs`, `clipboard.rs`, `save_dialog.rs` and `recycle.rs` are Windows code; the rest is portable. `lib.rs` refuses to compile elsewhere until they exist.
+- **A feature that macOS lacks:** recording needs `record/` with its shared parts (`Session`, `clock.rs`, the cuts) apart from the Windows ones, and AI agents need another way to connect than a named pipe. Then the stand-in in `platform/macos/` goes, and so do its `windows-only` in `index.html` and `CAN_RECORD`.
+- **Another system:** a module in `platform/` with everything that `platform/mod.rs` lists. `lib.rs` refuses to compile elsewhere until it exists.

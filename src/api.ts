@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { onMac } from "./platform";
 import type { AppliedSettings, Bootstrap, CaptureInfo, CaptureMode, Pixels, Settings } from "./types";
 
 /** Sends an image as raw bytes, with its size in headers (`image_of` in `commands.rs`). */
@@ -58,13 +59,16 @@ export const api = {
     invoke<void>("log_frontend", { level, message }).catch(() => undefined),
 };
 
+/** The app's own scheme, the way each system's web view has it. */
+const served = (path: string): string => (onMac() ? "capture://localhost/" : "http://capture.localhost/") + path;
+
 /** Where a capture's preview is served from (`preview` in `lib.rs`). `version` makes it load again. */
 export function previewUrl(id: string, version: number): string {
-  return `http://capture.localhost/${id}?v=${version}`;
+  return served(`${id}?v=${version}`);
 }
 
 /** Where a recording is served from (`video` in `lib.rs`). */
-export const videoUrl = (id: string): string => `http://capture.localhost/video/${id}`;
+export const videoUrl = (id: string): string => served(`video/${id}`);
 
 /** Commands reject with the Rust error rendered as a string. */
 export function errorText(err: unknown): string {

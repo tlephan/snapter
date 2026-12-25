@@ -23,8 +23,9 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIOutputDuplication, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 
-use crate::capture::{copy_screens, from_win, Dib, Pointer, Rect};
+use crate::capture::Rect;
 use crate::error::AppResult;
+use crate::platform::screen::{copy_screens, from_win, Dib, Pointer};
 
 /// How long to wait before asking Windows for the pictures of the screen again. It takes them
 /// away while it asks for a password, when the computer is locked, and when a screen changes.

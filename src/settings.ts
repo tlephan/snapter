@@ -1,6 +1,7 @@
 // The Settings dialog. Every change is saved and applied right away.
 
 import { api, errorText } from "./api";
+import { local, onMac } from "./platform";
 import { shortcutLabel, toShortcut } from "./shortcuts";
 import type { AppliedSettings, Settings, ShortcutProblems, ShortcutSetting } from "./types";
 import { byId, onChoice, setChoice, toast } from "./ui";
@@ -73,10 +74,10 @@ export class SettingsDialog {
     }
     byId("btn-keyboard-settings").addEventListener("click", () => void api.openKeyboardSettings());
     byId("keys").append(
-      ...KEYS.flatMap(([keys, what]) => {
+      ...KEYS.filter(([, what]) => !(onMac() && what.startsWith("In a recording"))).flatMap(([keys, what]) => {
         const [dt, dd] = [document.createElement("dt"), document.createElement("dd")];
         const kbd = document.createElement("kbd");
-        kbd.textContent = keys;
+        kbd.textContent = local(keys);
         dt.append(kbd);
         dd.textContent = what;
         return [dt, dd];
