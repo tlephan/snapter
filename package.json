@@ -1,7 +1,7 @@
 {
   "name": "snapter",
   "private": true,
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "Fast, local screenshots with a simple editor for Windows (Tauri 2 + Rust)",
   "license": "MIT",
   "type": "module",

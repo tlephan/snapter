@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.8.1 - 2026-12-25
+
 - **Captures and recordings older than 60 days now go to the Recycle Bin by themselves.** This is on unless you turn it off: *Settings → Your captures → Delete captures older than 60 days*. The capture that is open stays.
 - **A recording no longer breaks off when the mouse is to the right of the recorded area.** With the pointer in the video, it failed and couldn't be played.
 - **A computer that sleeps during a recording no longer ends it.** The time asleep is left out.
