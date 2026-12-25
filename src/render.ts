@@ -286,9 +286,13 @@ export class BlurCache {
   }
 }
 
+/** The black of a solid blur. */
+const COVER = "#1f1f1f";
+
 /**
  * Blurs a part of the image by averaging it in squares and smoothing those. The squares are what
- * counts: the detail inside each is gone from the result, not only hard to see.
+ * counts: the detail inside each is gone from the result, not only hard to see. A solid one is a box
+ * without anything of the image in it.
  */
 function drawBlur(
   ctx: Ctx,
@@ -301,6 +305,13 @@ function drawBlur(
   const area = blurArea(item, size);
   if (!area) return;
   const { x, y, w, h } = area;
+  if (item.fill === "solid") {
+    ctx.save();
+    ctx.fillStyle = COVER;
+    ctx.fillRect(x, y, w, h);
+    ctx.restore();
+    return;
+  }
   const columns = Math.max(1, Math.ceil(w / item.size));
   const rows = Math.max(1, Math.ceil(h / item.size));
   const make = () => {

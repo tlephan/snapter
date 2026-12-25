@@ -3,7 +3,7 @@ import { EMPTY_DOC, SIZE_RANGE, createItem, reshape, type BlurItem, type DrawnTy
 import { BlurCache, drawItems, flatten, measure, textOn, thumbnail, type DrawOptions, type Images } from "./render";
 import { bitmap, fakeContext, offscreen, pixels, stubCanvas } from "./test-page";
 
-const blur: BlurItem = { type: "blur", id: 1, x: 10.4, y: 20, w: 30, h: 20.2, size: 10, color: "#000000", shadow: false };
+const blur: BlurItem = { type: "blur", id: 1, x: 10.4, y: 20, w: 30, h: 20.2, size: 10, color: "#000000", shadow: false, fill: "none" };
 const picture: PictureItem = { type: "picture", id: 2, x: 0, y: 0, w: 50, h: 50, size: 30, color: "#000000", shadow: false, file: "picture-1.png" };
 const images = { image: { name: "capture" }, pictures: new Map() } as unknown as Images;
 
@@ -89,6 +89,21 @@ describe("a blur", () => {
   it("covers it on the screen, where nothing is see-through", () => {
     draw([blur], { backdrop: "#ffffff" });
     expect(drawn).toEqual([["draw source-over", 10, 20, 31, 21]]);
+  });
+
+  it("that is solid is a box with nothing of the image in it", () => {
+    draw([{ ...blur, fill: "solid" }]);
+    expect(drawn).toEqual([["fill source-over", 10, 20, 31, 21]]);
+  });
+
+  it("never takes the place of a solid one, which would show what that hides", () => {
+    const solid: BlurItem = { ...blur, id: 3, fill: "solid" };
+    for (const items of [[solid, blur], [blur, solid]]) {
+      drawn = [];
+      draw(items);
+      expect(drawn.at(-1)).toEqual(["fill source-over", 10, 20, 31, 21]);
+      expect(drawn).toHaveLength(3);
+    }
   });
 });
 

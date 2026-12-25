@@ -535,6 +535,7 @@ mod tests {
             title: String::new(),
             canvas: false,
             duration: Some(1),
+            keep: false,
         }
     }
 

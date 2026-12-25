@@ -15,7 +15,7 @@ export interface Tool {
 }
 
 export const TOOLS: readonly Tool[] = [
-  { name: "select", label: "Select", key: "v", icon: "cursor", hint: "Click something to change it. Drag the empty part to move the view." },
+  { name: "select", label: "Select", key: "v", icon: "cursor", hint: "Click something to change it, or drag around several. Shift adds to them." },
   { name: "arrow", label: "Arrow", key: "a", icon: "arrow", hint: "Drag toward what you want to point at. Shift keeps it straight." },
   { name: "text", label: "Text", key: "t", icon: "text", hint: "Click where the text goes. Esc or a click elsewhere ends it." },
   { name: "callout", label: "Callout", key: "c", icon: "callout", hint: "Press on what you want to explain, drag to where the text goes." },
@@ -25,7 +25,7 @@ export const TOOLS: readonly Tool[] = [
   { name: "pen", label: "Pen", key: "p", icon: "pen", hint: "Draw freely. Shift draws a straight line." },
   { name: "marker", label: "Highlight", key: "h", icon: "marker", hint: "Drag over text. Shift keeps it straight." },
   { name: "step", label: "Step", key: "n", icon: "step", hint: "Click to place 1, 2, 3 and so on." },
-  { name: "blur", label: "Blur", key: "b", icon: "blur", hint: "Drag over what nobody should read." },
+  { name: "blur", label: "Blur", key: "b", icon: "blur", hint: "Drag over what nobody should read. For a password, Solid is safer." },
   { name: "crop", label: "Crop", key: "x", icon: "crop", hint: "Drag the edges, then press Enter." },
 ];
 

@@ -16,6 +16,7 @@ import {
   isOn,
   isWorthKeeping,
   itemAt,
+  itemsWithin,
   nextId,
   normalizeCrop,
   outlineDashes,
@@ -277,6 +278,29 @@ describe("changing", () => {
   });
 });
 
+describe("steps", () => {
+  const step = (id: number, n: number): Item => ({ ...createItem("step", id, { x: 0, y: 0 }, style, []), n }) as Item;
+  const doc: Doc = { ...EMPTY_DOC, items: [step(1, 1), step(2, 2), { ...make("rect", 0, 0, 9, 9), id: 3 } as Item, step(4, 3), step(5, 4)] };
+  const left = (...ids: number[]) => removeItems(doc, ids).items.flatMap((i) => (i.type === "step" ? [i.n] : []));
+
+  it("move up when one before them is removed", () => {
+    expect(left(1)).toEqual([1, 2, 3]);
+    expect(left(2)).toEqual([1, 2, 3]);
+    expect(left(5)).toEqual([1, 2, 3]);
+    expect(left(1, 4)).toEqual([1, 2]);
+    expect(left(1, 2, 4, 5)).toEqual([]);
+    expect(doc.items, "undo still has them").toMatchObject([{ n: 1 }, { n: 2 }, { id: 3 }, { n: 3 }, { n: 4 }]);
+  });
+
+  it("stay when no number is missing, and a gap from before does, too", () => {
+    expect(left(3)).toEqual([1, 2, 3, 4]);
+    const twice = { ...doc, items: [...doc.items, step(6, 2)] };
+    expect(removeItems(twice, [2]).items.map((i) => ("n" in i ? i.n : null))).toEqual([1, null, 3, 4, 2]);
+    const gap = { ...EMPTY_DOC, items: [step(1, 2), step(2, 5), step(3, 7)] };
+    expect(removeItems(gap, [2]).items).toMatchObject([{ n: 2 }, { n: 6 }]);
+  });
+});
+
 describe("several at once", () => {
   const items = (["rect", "arrow", "marker", "blur"] as const).map(
     (type, i) => ({ ...make(type, 10 * i, 0, 10 * i + 9, 9, { shadow: i < 2 }), id: i + 1 }) as Item,
@@ -307,7 +331,14 @@ describe("several at once", () => {
     expect(arrow).toMatchObject({ color: "#00ff00", shadow: true });
     expect(arrow).not.toHaveProperty("fill");
     expect(marker).toMatchObject({ color: "#00ff00", shadow: false });
-    expect(blur).toEqual(items[3]);
+    expect(blur).toEqual({ ...items[3], fill: "solid" });
+  });
+
+  it("are taken by a frame around all of each", () => {
+    const within = (x: number, y: number, w: number, h: number) => itemsWithin(items, { x, y, w, h }, measure).map((i) => i.id);
+    expect(within(0, 0, 39, 9)).toEqual([1, 2, 3, 4]);
+    expect(within(-5, -5, 26, 20), "the third one is only touched").toEqual([1, 2]);
+    expect(within(2, 2, 5, 5), "inside the first one").toEqual([]);
   });
 
   it("show what they have in common", () => {
@@ -424,6 +455,9 @@ describe("pictures on a canvas", () => {
     const at = (...items: Item[]) => itemAt(items, { x: 500, y: 250 }, 0, measure)?.id;
     expect(at(box("rect", 3), box("blur", 2), picture)).toBe(3);
     expect(at(box("blur", 2), picture)).toBe(2);
+    const plain = { ...box("blur", 4), fill: "none" } as Item;
+    expect(at(box("blur", 2), plain), "a solid blur is above the others").toBe(2);
+    expect(at(box("rect", 3), box("blur", 2), plain)).toBe(3);
     expect(at(picture, { ...picture, id: 9 })).toBe(9);
   });
 
@@ -446,7 +480,7 @@ describe("pictures on a canvas", () => {
 
 describe("the area of a blur", () => {
   const area = (x: number, y: number, w: number, h: number) =>
-    blurArea({ type: "blur", id: 1, x, y, w, h, size: 14, color: "#000000", shadow: false } satisfies BlurItem, { w: 100, h: 80 });
+    blurArea({ type: "blur", id: 1, x, y, w, h, size: 14, color: "#000000", shadow: false, fill: "none" } satisfies BlurItem, { w: 100, h: 80 });
 
   it("has every pixel in it that the blur touches", () => {
     expect(area(10, 20, 30, 20)).toEqual({ x: 10, y: 20, w: 30, h: 20 });

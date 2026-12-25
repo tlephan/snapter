@@ -36,9 +36,9 @@ function drag(from: Point, to: Point, init: object = {}): void {
   pointer("pointermove", to.x, to.y, init);
   pointer("pointerup", to.x, to.y, init);
 }
-const click = (x: number, y: number) => {
-  pointer("pointerdown", x, y);
-  pointer("pointerup", x, y);
+const click = (x: number, y: number, init: object = {}) => {
+  pointer("pointerdown", x, y, init);
+  pointer("pointerup", x, y, init);
 };
 function type(value: string): void {
   box.value = value;
@@ -320,6 +320,65 @@ describe("the selection", () => {
     expect(editor.doc.items).toMatchObject([{ x: 25, y: 30 }, { x: 105, y: 30 }, { x: 305, y: 110 }]);
   });
 
+  it("grows and shrinks with Shift and a click", () => {
+    const shift = { shiftKey: true };
+    click(40, 40, shift);
+    click(120, 40, shift);
+    expect(selected()).toEqual([1, 2]);
+    click(200, 150, shift);
+    expect(selected(), "beside them").toEqual([1, 2]);
+    drag({ x: 320, y: 120 }, { x: 330, y: 125 }, shift);
+    expect(selected(), "all of them are dragged").toEqual([1, 2, 3]);
+    expect(editor.doc.items).toMatchObject([{ x: 30, y: 25 }, { x: 110, y: 25 }, { x: 310, y: 105 }]);
+    click(130, 45, shift);
+    expect(selected()).toEqual([1, 3]);
+    click(130, 45);
+    expect(selected()).toEqual([2]);
+    expect(events.onEdit).toHaveBeenCalledOnce();
+  });
+
+  it("grows with Shift and a click with any tool, which still draws with a drag", () => {
+    editor.setTool("rect");
+    click(40, 40);
+    click(120, 40, { shiftKey: true });
+    expect(selected()).toEqual([1, 2]);
+    click(200, 150, { shiftKey: true });
+    expect(selected()).toEqual([1, 2]);
+    drag({ x: 200, y: 100 }, { x: 230, y: 120 }, { shiftKey: true });
+    expect(selected(), "a square").toEqual([4]);
+    expect(editor.doc.items[3]).toMatchObject({ w: 30, h: 30 });
+  });
+
+  it("is what a frame is dragged around", () => {
+    pointer("pointerdown", 10, 10);
+    pointer("pointermove", 90, 90);
+    expect(selected(), "while it is dragged").toEqual([1]);
+    const frame = drawn().of("strokeRect").at(-1)!;
+    expect(frame.args).toEqual([LEFT + 10, TOP + 10, 80, 80]);
+    pointer("pointermove", 145, 90);
+    pointer("pointerup", 145, 90);
+    expect(selected()).toEqual([1, 2]);
+    expect(drawn().of("strokeRect"), "the frame is gone").toHaveLength(4);
+
+    drag({ x: 390, y: 190 }, { x: 290, y: 90 }, { shiftKey: true });
+    expect(selected(), "Shift adds").toEqual([1, 2, 3]);
+    drag({ x: 390, y: 190 }, { x: 290, y: 90 });
+    expect(selected()).toEqual([3]);
+    click(200, 150);
+    expect(selected()).toEqual([]);
+    expect(events.onEdit).not.toHaveBeenCalled();
+  });
+
+  it("is as before when the frame is given up", () => {
+    click(40, 40);
+    pointer("pointerdown", 390, 190, { shiftKey: true });
+    pointer("pointermove", 290, 90, { shiftKey: true });
+    expect(selected()).toEqual([1, 3]);
+    expect(editor.escape()).toBe(true);
+    pointer("pointerup", 290, 90);
+    expect(selected()).toEqual([1]);
+  });
+
   it("changes size by a handle", () => {
     click(40, 40);
     drag({ x: 60, y: 60 }, { x: 90, y: 80 });
@@ -556,6 +615,8 @@ describe("the view", () => {
     editor.setTool("select");
     drag({ x: 0, y: 0 }, { x: 10, y: 5 });
     expect(where()).toEqual([x + 30, y + 15]);
+    drag({ x: 0, y: 0 }, { x: 10, y: 5 }, { shiftKey: true });
+    expect(where(), "with Shift, it is a frame to select with").toEqual([x + 30, y + 15]);
     expect(ids()).toEqual([]);
   });
 

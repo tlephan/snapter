@@ -119,21 +119,23 @@ Usage: {NAME} <command> [options]
 
 Commands:
   latest      Get the newest capture. For when the user says \"look at my screenshot\"
+  open        Get the capture that is open in the editor, which may be an older one. For when
+              the user says \"look at what I have open\" or \"what I just marked\"
   pick        Ask the user to pick an area, a window or a screen now, and get that.
               Waits until they have picked; they can also cancel
   list        List the newest captures, newest first, with their ids
   get <id>    Get the capture with this id
 
-latest, pick and get write a PNG file and print its path. Open that file to see the picture.
-It has everything on it that the user drew: arrows, boxes and text usually point at what they
-mean. Parts they blurred are unreadable on purpose.
+All but list write a PNG file and print its path. Open that file to see the picture. It has
+everything on it that the user drew: arrows, boxes and text usually point at what they mean.
+Parts they blurred or blacked out are unreadable on purpose.
 
 Options:
       --json        Print JSON instead of plain text
-      --out <file>  latest, pick, get: write the picture to this .png file. Without it, the
-                    file is in the temporary folder and is deleted after a day
-      --full        latest, pick, get: full size. Without it, a picture larger than
-                    {FIT} x {FIT} pixels is made to fit in that
+      --out <file>  Not for list: write the picture to this .png file. Without it, the file
+                    is in the temporary folder and is deleted after a day
+      --full        Not for list: full size. Without it, a picture larger than {FIT} x {FIT}
+                    pixels is made to fit in that
       --limit <n>   list: how many captures, 1 to {MAX_LIST}. Without it, {DEFAULT_LIST}
       --titles      list: with window titles. They can be private, so only if you need them
   -h, --help        Print this help
@@ -221,6 +223,7 @@ where
         [] if is_first => return Ok(Command::Help),
         [] => return Err("there is no command".into()),
         ["latest"] => Request::Latest { full },
+        ["open"] => Request::Open { full },
         ["pick"] => Request::Pick { full },
         ["get"] => return Err("get needs an id. 'list' shows them".into()),
         ["get", id] if is_id(id) => Request::Get {
@@ -232,7 +235,7 @@ where
             limit: limit.unwrap_or(DEFAULT_LIST),
             titles,
         },
-        ["latest" | "pick" | "list", extra, ..] | ["get", _, extra, ..] => {
+        ["latest" | "open" | "pick" | "list", extra, ..] | ["get", _, extra, ..] => {
             return Err(format!("unexpected argument '{extra}'"))
         }
         [other, ..] => return Err(format!("unknown command '{other}'")),
@@ -598,6 +601,7 @@ mod tests {
         assert!(text.lines().all(|line| line.len() <= 100));
         for word in [
             "latest",
+            "open",
             "pick",
             "list",
             "get <id>",
@@ -632,6 +636,10 @@ mod tests {
         assert_eq!(
             parse_strs(&["--full", "pick"]),
             plain(Request::Pick { full: true })
+        );
+        assert_eq!(
+            parse_strs(&["open", "--full"]),
+            plain(Request::Open { full: true })
         );
         assert_eq!(
             parse_strs(&["get", ID]),
@@ -682,6 +690,7 @@ mod tests {
             (&["latest", "--loud"], "unknown option '--loud'"),
             (&["latest", "now"], "unexpected argument 'now'"),
             (&["get", ID, ID], &format!("unexpected argument '{ID}'")),
+            (&["open", ID], &format!("unexpected argument '{ID}'")),
             (&["get"], "get needs an id. 'list' shows them"),
             (&["get", "..\\x"], "'..\\x' is not an id. 'list' shows them"),
             (&["latest", "--out"], "--out needs a value"),

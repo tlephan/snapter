@@ -82,7 +82,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
 | `view.ts` | Zoom and position of the picture. |
 | `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
-| `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press into a shortcut; messages; dates; icons. |
+| `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press, into a shortcut or as one of the app's own keys on any keyboard; messages; dates; icons. |
 | `platform.ts` | What is different on a Mac: Command for Ctrl, a few words, and hiding what it can't do yet (`.windows-only`). |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
@@ -131,7 +131,7 @@ The recorded file never changes. What is cut out is in `edits.json`, as `cuts` i
 
 ### Editing
 
-The document is a list of items in the image's own pixels, plus a crop. Items are never changed in place. Each change makes a new `Doc`, goes into `History`, is drawn on the next frame, and is queued in `Saver`. Items are drawn in three layers (`layerOf` in `model.ts`): pictures, blurs, and everything else. Blur is computed from the captured image with the pictures on it, not from what is drawn over them. It takes the place of what it hides rather than being drawn on top: where a picture is see-through, so is its blur. The editor keeps the squares of each blur from frame to frame (`BlurCache`); finished pictures and previews always make them again.
+The document is a list of items in the image's own pixels, plus a crop. Items are never changed in place. Each change makes a new `Doc`, goes into `History`, is drawn on the next frame, and is queued in `Saver`. Items are drawn in layers (`layerOf` in `model.ts`): pictures, blurs, solid blurs, and everything else. Blur is computed from the captured image with the pictures on it, not from what is drawn over them. It takes the place of what it hides rather than being drawn on top: where a picture is see-through, so is its blur. For the same reason, a solid blur (a black box, `fill` in the item) has a layer above the others: an overlapping blur would put the blurred image in the place of the black. The editor keeps the squares of each blur from frame to frame (`BlurCache`); finished pictures and previews always make them again.
 
 `Saver` writes `edits.json` and then a new preview. A failed save is retried until it works. *Copy* and *Save* draw the document at full size (`render.ts` → `flatten`) and send the raw pixels to Rust, which encodes them.
 
@@ -141,7 +141,7 @@ A canvas is a capture whose `image.png` is white, marked `canvas` in `info.json`
 
 ### Deleting old captures
 
-Unless the user turned it off (`autoDelete`), captures taken more than 60 days ago (`MAX_AGE_DAYS` in `library.rs`) go to the Recycle Bin. `deleteOld` in `app.ts` looks for them after the start and every hour. Rust only says which ones are old enough (`old_captures`), because the page knows what is in use: the open capture and the one that is loading stay, and so does one with edits that aren't saved. While something is copied or saved, nothing is deleted.
+Unless the user turned it off (`autoDelete`), captures taken more than 60 days ago (`MAX_AGE_DAYS` in `library.rs`) go to the Recycle Bin. `deleteOld` in `app.ts` looks for them after the start and every hour. Rust only says which ones are old enough (`old_captures`), because the page knows what is in use: the open capture and the one that is loading stay, and so does one with edits that aren't saved. Those the user keeps (`keep` in `info.json`) aren't among them, and the page looks once more before each, because one can be kept meanwhile. While something is copied or saved, nothing is deleted.
 
 They go one at a time, oldest first, the same way as when the user deletes one (`recycle` in `app.ts`), and the setting is checked before each. If one can't be deleted, it comes back, the rest waits for the next hour, and that one isn't tried again until the next start: without a Recycle Bin, it would be the same for all of them. Turning the setting on deletes nothing right away, so a click by mistake can be undone. If `config.json` can't be read, the setting is off, unlike the other defaults: the user may have turned it off.
 
@@ -149,7 +149,7 @@ They go one at a time, oldest first, the same way as when the user deletes one (
 
 1. `snapter-cli` connects to the pipe. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
 2. `agent/server.rs` answers each connection on a thread of its own. It checks *Settings → AI agents* for every request. Pictures are drawn one after the other, however many are asked for at once.
-3. For a capture, it emits `agent:draw`. The page draws it with `render.ts` → `flatten` and sends the pixels back (`drawn`), so an agent sees what *Copy* would give. This leaves the open capture, and what is being typed on it, alone. After a start it first waits until the page is ready. If some of the edits can't be read, the agent gets an error instead, also for the open capture: a blur may be missing.
+3. For a capture, it emits `agent:draw`. The page draws it with `render.ts` → `flatten` and sends the pixels back (`drawn`), so an agent sees what *Copy* would give. This leaves the open capture, and what is being typed on it, alone. After a start it first waits until the page is ready. If some of the edits can't be read, the agent gets an error instead, also for the open capture: a blur may be missing. Which capture is open (`open`) only the page knows, so it says so with every change (`capture_opened`), the first time before it is ready.
 4. For `pick`, it runs the overlay, with a hint that says who asks. The capture goes to the library, but not to the clipboard or the editor.
 5. The picture is made to fit in 2000 × 2000 pixels, unless the full size was asked for, and goes back as PNG. `snapter-cli` writes the file.
 
@@ -180,7 +180,8 @@ On the first start `choose_free` takes the first default that can be registered.
 │   ├── picture-<n>.png   pictures put on a canvas, written once
 │   ├── Recording <id>.mp4         a recording, written once
 │   ├── Recording <id> (cut).mp4   what was last copied or saved of it, if it has cuts
-│   ├── info.json    id, time, size, window title, whether it is a canvas, length of a recording
+│   ├── info.json    id, time, size, window title, whether it is a canvas, length of a recording,
+│   │                whether the user keeps it
 │   ├── edits.json   {"version":1,"crop":…,"items":[…]}; the page's format. Rust only
 │   │                looks whether there is a crop or an item (`is_edited`). For a
 │   │                recording: {"version":1,"cuts":[{"from":…,"to":…}]}

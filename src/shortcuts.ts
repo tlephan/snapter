@@ -13,6 +13,19 @@ export interface KeyPress {
   metaKey: boolean;
 }
 
+/**
+ * What a key types, in lower case. Where that isn't a Latin letter or digit, as on a Russian or Greek
+ * keyboard, it is the one in the same place on a US keyboard: the app's own keys have to work there,
+ * too.
+ */
+export function keyOf({ key, code }: { key: string; code: string }): string {
+  const typed = key.toLowerCase();
+  // Names of keys, such as "Escape", are ASCII as well.
+  if (/^[\x00-\x7f]*$/.test(typed)) return typed;
+  if (code === "Comma") return ",";
+  return /^(?:Key|Digit)(.)$/.exec(code)?.[1]?.toLowerCase() ?? typed;
+}
+
 /** Keys that can end a system-wide shortcut (Escape, Tab and Backspace are for the recorder). */
 const KEY =
   /^(Key[A-Z]|Digit[0-9]|F([1-9]|1[0-9]|2[0-4])|Numpad([0-9]|Add|Decimal|Divide|Enter|Equal|Multiply|Subtract)|Arrow(Up|Down|Left|Right)|Space|Enter|Delete|Insert|Home|End|PageUp|PageDown|Backquote|Backslash|BracketLeft|BracketRight|Comma|Equal|Minus|Period|Quote|Semicolon|Slash|Pause|PrintScreen|ScrollLock)$/;

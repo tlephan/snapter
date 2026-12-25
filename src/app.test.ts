@@ -51,6 +51,7 @@ const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => 
   title: "",
   canvas: false,
   duration: null,
+  keep: false,
   ...change,
 });
 const rect = { id: 1, type: "rect", x: 20, y: 20, w: 40, h: 40, color: "#112233", shadow: false, size: 10, fill: "solid", lineStyle: "solid" } as Item;
@@ -312,6 +313,44 @@ describe("captures", () => {
     expect(called("save_edits")).toHaveLength(0);
     await pause();
     expect(called("save_edits").map((c) => (c.args as { id: string }).id)).toEqual(["c3"]);
+  });
+});
+
+describe("a capture that is kept", () => {
+  const keep = async (id: string) => {
+    document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-keep`)!.click();
+    await settle();
+  };
+  const isKept = (id: string) => document.querySelector(`[data-id="${id}"] .shot-keep`)!.getAttribute("aria-pressed");
+
+  it("is marked, and let go again", async () => {
+    await start();
+    await keep("c2");
+    expect(isKept("c2")).toBe("true");
+    await keep("c2");
+    expect(isKept("c2")).toBe("false");
+    expect(called("keep_capture").map((c) => c.args)).toEqual([{ id: "c2", keep: true }, { id: "c2", keep: false }]);
+    expect(current(), "it isn't opened").toBe("c3");
+  });
+
+  it("isn't marked when that can't be saved", async () => {
+    await start();
+    fail("keep_capture");
+    await keep("c2");
+    expect([isKept("c2"), toasts()]).toEqual(["false", ["Couldn't change whether it is kept: disk full"]]);
+  });
+
+  it("stays, also when it is kept while others are already being deleted", async () => {
+    await start();
+    on("old_captures", () => ["c1", "c2"]);
+    let goOn = () => {};
+    on("delete_capture", () => new Promise<void>((resolve) => (goOn = resolve)));
+    await pause(60 * 60 * 1000);
+    await keep("c2");
+    goOn();
+    await settle();
+    expect(shots()).toEqual(["c3", "c2"]);
+    expect(called("delete_capture")).toHaveLength(1);
   });
 });
 
@@ -584,6 +623,22 @@ describe("results", () => {
     expect(toasts()).toContain("Couldn't save: disk full");
   });
 
+  it("say which capture is open, for AI agents", async () => {
+    const opened = () => called("capture_opened").map((c) => (c.args as { id: string | null }).id);
+    await start();
+    expect(opened()).toEqual(["c3"]);
+    const before = rust.calls.map((c) => c.command);
+    expect(before.indexOf("capture_opened"), "an agent may ask as soon as it is ready").toBeLessThan(before.indexOf("app_ready"));
+    document.querySelector<HTMLElement>('[data-id="c2"] .shot-open')!.click();
+    await settle();
+    captures.length = 0;
+    for (const id of ["c2", "c1", "c3"]) {
+      document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-delete`)!.click();
+      await settle();
+    }
+    expect(opened()).toEqual(["c3", "c2", null, "c1", null, "c3", null]);
+  });
+
   it("go to an AI agent, from the open capture or another one", async () => {
     edits.c1 = JSON.stringify({ version: 1, crop: null, items: [rect, picture] });
     await start();
@@ -677,6 +732,42 @@ describe("pictures", () => {
     expect(called("import_image")).toHaveLength(1);
   });
 
+  it("all become captures when several come at once, and the last one opens", async () => {
+    await start();
+    let next = 10;
+    on("import_image", () => capture(`d${next++}`));
+    await send("drop", [file(), file("text/plain"), file(), file()]);
+    expect(shots()).toEqual(["d12", "d11", "d10", "c3", "c2", "c1"]);
+    expect(current()).toBe("d12");
+    expect(called("load_image").map((c) => (c.args as { id: string }).id), "only that one").toEqual(["c3", "d12"]);
+    vi.mocked(createImageBitmap).mockResolvedValueOnce(await createImageBitmap(file())).mockRejectedValueOnce(new DOMException("bad"));
+    await send("paste", [file(), file()]);
+    expect([current(), toasts()]).toEqual(["d13", ["This file isn't a picture Snapter can read."]]);
+  });
+
+  it("all go onto the canvas when several come at once, until it is left", async () => {
+    await start();
+    await click("btn-canvas");
+    let number = 1;
+    on("add_picture", () => `picture-${number++}.png`);
+    await send("drop", [file(), file(), file()]);
+    await settle();
+    await pause();
+    const saved = JSON.parse((called("save_edits").at(-1)!.args as { json: string }).json) as { items: { file: string; x: number }[] };
+    expect(saved.items.map((i) => i.file)).toEqual(["picture-1.png", "picture-2.png", "picture-3.png"]);
+    expect(new Set(saved.items.map((i) => i.x)).size, "none covers another").toBe(3);
+
+    let added = (_: string) => {};
+    on("add_picture", () => new Promise((resolve) => (added = resolve)));
+    await send("drop", [file(), file()]);
+    document.querySelector<HTMLElement>('[data-id="c3"] .shot-open')!.click();
+    await settle();
+    added("picture-4.png");
+    await settle();
+    expect(called("add_picture")).toHaveLength(4);
+    expect(toasts()).toEqual(["Not all pictures are on the canvas: another capture was opened meanwhile."]);
+  });
+
   it("stay off a canvas that was left meanwhile", async () => {
     await start();
     await click("btn-canvas");
@@ -749,6 +840,9 @@ describe("pictures", () => {
     expect(called("import_image")).toHaveLength(0);
     await choose([file()]);
     expect(called("import_image")).toHaveLength(1);
+    expect(input.multiple).toBe(true);
+    await choose([file(), file()]);
+    expect(called("import_image")).toHaveLength(3);
   });
 });
 
@@ -784,7 +878,14 @@ describe("the toolbar and the menus", () => {
     expect([tool(), byId("panel-title").textContent, byId("size-label").textContent]).toEqual(["rect", "Box", "Line width"]);
     expect(shown()).toEqual([false, false, false, false, false, true]);
     pick("blur");
-    expect(shown()).toEqual([true, false, true, true, true, true]);
+    expect(shown()).toEqual([true, false, true, false, true, true]);
+    const fills = () => [...byId("fill").querySelectorAll<HTMLElement>("button")].filter((b) => !b.hidden).map((b) => b.textContent);
+    expect([byId("fill-label").textContent, ...fills()]).toEqual(["Hide with", "Blur", "Solid"]);
+    byId("fill").querySelector<HTMLElement>('[data-value="solid"]')!.click();
+    expect(shown(), "a black box has no strength").toEqual([true, true, true, false, true, true]);
+    pick("rect");
+    expect([byId("fill-label").textContent, ...fills()]).toEqual(["Fill", "None", "Light", "Solid"]);
+    expect(shown()).toEqual([false, false, false, false, false, true]);
     pick("text");
     expect(byId("fill-label").textContent).toBe("Background");
     expect(byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden).toBe(true);
@@ -994,6 +1095,18 @@ describe("the keyboard", () => {
     expect(called("new_canvas")).toHaveLength(1);
     expect((await key({ key: "q", ctrlKey: true })).defaultPrevented).toBe(false);
     expect((await key({ key: "z", ctrlKey: true, altKey: true })).defaultPrevented).toBe(false);
+  });
+
+  it("has them on a keyboard without Latin letters, too", async () => {
+    await start();
+    await key({ key: "к", code: "KeyR" });
+    expect(tool()).toBe("rect");
+    await key({ key: "с", code: "KeyC", ctrlKey: true });
+    await key({ key: "ы", code: "KeyS", ctrlKey: true });
+    expect([called("copy_image").length, called("save_image").length]).toEqual([1, 1]);
+    // Where Z and Y change places, the letter counts.
+    await key({ key: "a", code: "KeyQ" });
+    expect(tool()).toBe("arrow");
   });
 
   it("has them with Command on a Mac, and the names that things have there", async () => {

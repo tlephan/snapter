@@ -25,7 +25,7 @@ import { FRAME, Player } from "./player";
 import { flatten, thumbnail, type Images } from "./render";
 import { Saver } from "./saver";
 import { SettingsDialog } from "./settings";
-import { shortcutLabel } from "./shortcuts";
+import { keyOf, shortcutLabel } from "./shortcuts";
 import { duration, shortDate } from "./time";
 import { LINE_STYLES, PALETTE, TOOLS, parseStyles, type ToolName } from "./tools";
 import type {
@@ -147,6 +147,7 @@ export class App {
         void this.open(id);
       },
       onDelete: (id) => void this.deleteCapture(id),
+      onKeep: (id, keep) => void this.keepCapture(id, keep),
       loadMore: (id) => api.listCaptures(id),
       isColumn: () => this.settings.capturesPosition === "left" && !byId("strip").classList.contains("expanded"),
     });
@@ -204,7 +205,7 @@ export class App {
       const doc = unsaved ?? parseDoc(json, { w: pixels.width, h: pixels.height });
       const images = { image, pictures: await this.loadPictures(id, doc) };
       if (turn !== this.turn) return closeImages(images);
-      this.openId = id;
+      this.setOpenId(id);
       this.isMissingEdits = !unsaved && !isComplete(json, doc);
       this.player.close();
       this.editor.open(pixels, images, doc);
@@ -217,11 +218,16 @@ export class App {
     }
   }
 
+  private setOpenId(id: string | null): void {
+    this.openId = id;
+    void api.captureOpened(id);
+  }
+
   private async openRecording(id: string, length: number, turn: number, isNew: boolean): Promise<void> {
     const unsaved = this.saver.peek(id);
     const json = unsaved && "cuts" in unsaved ? cutsToJson(unsaved.cuts) : isNew ? null : await api.loadEdits(id);
     if (turn !== this.turn) return;
-    this.openId = id;
+    this.setOpenId(id);
     this.editor.close();
     this.player.open(videoUrl(id), length, json);
     this.strip.select(id);
@@ -268,6 +274,15 @@ export class App {
     }
   }
 
+  private async keepCapture(id: string, keep: boolean): Promise<void> {
+    try {
+      await api.keepCapture(id, keep);
+      this.strip.setKept(id, keep);
+    } catch (err) {
+      toast(`Couldn't change whether it is kept: ${errorText(err)}`, { kind: "error" });
+    }
+  }
+
   /**
    * Deletes the captures that are older than 60 days, if the user wants that, and looks again in an
    * hour: the app may run for weeks. What is in use stays until a later time.
@@ -281,7 +296,8 @@ export class App {
         // Each takes most of a second, so a lot may have happened since the one before.
         if (!this.settings.autoDelete || this.results.size > 0) break;
         const inUse = id === this.openId || id === this.wantedId || this.saver.peek(id) !== undefined;
-        if (inUse || this.undeletable.has(id)) continue;
+        // It may be kept only since they were looked for.
+        if (inUse || this.strip.info(id)?.keep || this.undeletable.has(id)) continue;
         try {
           if (await this.recycle(id)) count++;
         } catch (err) {
@@ -331,7 +347,7 @@ export class App {
     const next = this.strip.neighbor(id);
     this.strip.remove(id);
     if (id !== this.openId) return this.showState();
-    this.openId = null;
+    this.setOpenId(null);
     this.strip.select(null);
     this.editor.close();
     this.player.close();
@@ -526,13 +542,18 @@ export class App {
     }
   }
 
-  /** Adds a picture from a file or the clipboard as a new capture. */
-  private async importPicture(file: Blob): Promise<void> {
-    try {
-      await this.openNew(await api.importImage(await readPicture(file)));
-    } catch (err) {
-      this.onPictureError(err);
+  /** Adds pictures from files or the clipboard as new captures, and opens the last one. */
+  private async importPictures(files: readonly Blob[]): Promise<void> {
+    let last: CaptureInfo | null = null;
+    for (const file of files) {
+      try {
+        last = await api.importImage(await readPicture(file));
+        this.strip.add(last, true);
+      } catch (err) {
+        this.onPictureError(err);
+      }
     }
+    if (last) await this.openNew(last);
   }
 
   /** The open capture if it is a canvas, and not out of sight under all captures. */
@@ -541,10 +562,20 @@ export class App {
     return this.strip.info(this.openId)?.canvas ? this.openId : null;
   }
 
-  /** A pasted or dropped picture goes onto the open canvas. Without one, it is a new capture. */
-  private async takePicture(file: Blob): Promise<void> {
+  /** Pasted or dropped pictures go onto the open canvas. Without one, each is a new capture. */
+  private async takePictures(files: readonly Blob[]): Promise<void> {
     const id = this.canvasId;
-    if (!id) return this.importPicture(file);
+    if (!id) return this.importPictures(files);
+    for (const [i, file] of files.entries()) {
+      if (i > 0 && id !== this.openId) {
+        toast("Not all pictures are on the canvas: another capture was opened meanwhile.");
+        return;
+      }
+      await this.putOnCanvas(id, file);
+    }
+  }
+
+  private async putOnCanvas(id: string, file: Blob): Promise<void> {
     try {
       const pixels = await readPicture(file);
       const name = await api.addPicture(id, pixels);
@@ -565,7 +596,7 @@ export class App {
     try {
       for (const item of await navigator.clipboard.read()) {
         const type = item.types.find((t) => t.startsWith("image/"));
-        if (type) return await this.takePicture(await item.getType(type));
+        if (type) return await this.takePictures([await item.getType(type)]);
       }
       toast("There is no picture on the clipboard.");
     } catch {
@@ -734,20 +765,18 @@ export class App {
 
     byId<HTMLInputElement>("file").addEventListener("change", (e) => {
       const input = e.target as HTMLInputElement;
-      const file = input.files?.[0];
+      const files = [...(input.files ?? [])];
       input.value = ""; // the same file can be opened again
-      if (file) void this.importPicture(file);
+      void this.importPictures(files);
     });
     document.addEventListener("paste", (e) => {
       if (isTyping(e.target)) return;
-      const file = [...(e.clipboardData?.files ?? [])].find((f) => f.type.startsWith("image/"));
-      if (file) void this.takePicture(file);
+      void this.takePictures(picturesIn(e.clipboardData));
     });
     document.addEventListener("dragover", (e) => e.preventDefault());
     document.addEventListener("drop", (e) => {
       e.preventDefault();
-      const file = [...(e.dataTransfer?.files ?? [])].find((f) => f.type.startsWith("image/"));
-      if (file) void this.takePicture(file);
+      void this.takePictures(picturesIn(e.dataTransfer));
     });
     document.addEventListener("contextmenu", (e) => {
       if (!isTyping(e.target)) e.preventDefault();
@@ -810,7 +839,7 @@ export class App {
       "=": () => editor.zoomBy(1.25),
       "-": () => editor.zoomBy(0.8),
     };
-    const action = actions[e.key.toLowerCase()];
+    const action = actions[keyOf(e)];
     action?.();
     return action !== undefined;
   }
@@ -852,7 +881,8 @@ export class App {
       editor.nudge(...move);
       return true;
     }
-    const tool = TOOLS.find((t) => t.key === e.key.toLowerCase());
+    const key = keyOf(e);
+    const tool = TOOLS.find((t) => t.key === key);
     if (tool) this.pickTool(tool.name);
     return tool !== undefined;
   }
@@ -876,7 +906,7 @@ export class App {
       delete: () => player.cutOut(),
       backspace: () => player.cutOut(),
     };
-    const action = actions[e.key.toLowerCase()];
+    const action = actions[keyOf(e)];
     action?.();
     return action !== undefined;
   }
@@ -1055,7 +1085,7 @@ export class App {
       byId("info-title").textContent = info?.title || (info?.canvas ? "Canvas" : "Capture");
       byId("info-hint").textContent = info?.canvas
         ? local("Press Ctrl+V to put a picture on it, as many as you like. Then pick a tool above to draw.")
-        : "Pick a tool above, or click something you drew to change it.";
+        : "Pick a tool above, or click something you drew to change it. Hold Shift to select several.";
       byId("info-details").textContent = info ? `${info.width} × ${info.height}, ${shortDate(info.created)}` : "";
       return;
     }
@@ -1086,12 +1116,15 @@ export class App {
     size.min = String(min);
     size.max = String(max);
     size.value = String(style.size);
+    // A black box is as black as it gets.
+    byId("field-size").hidden = type === "blur" && style.fill === "solid";
     byId("size-label").textContent = SIZE_LABELS[type];
     byId("size-value").textContent = String(style.size);
     setChoice(byId("fill"), style.fill);
-    // Text is on a colored box or it isn't.
-    byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden = type === "text";
-    byId("fill-label").textContent = type === "text" ? "Background" : "Fill";
+    // Text is on a colored box or it isn't, and an area is blurred or covered.
+    byId("fill").querySelector<HTMLElement>('[data-value="tint"]')!.hidden = type === "text" || type === "blur";
+    byId("fill").querySelector<HTMLElement>('[data-value="none"]')!.textContent = type === "blur" ? "Blur" : "None";
+    byId("fill-label").textContent = type === "text" ? "Background" : type === "blur" ? "Hide with" : "Fill";
   }
 }
 
@@ -1104,6 +1137,8 @@ async function readPicture(file: Blob): Promise<Pixels> {
   bitmap.close();
   return { width, height, data: ctx.getImageData(0, 0, width, height).data };
 }
+
+const picturesIn = (data: DataTransfer | null): File[] => [...(data?.files ?? [])].filter((f) => f.type.startsWith("image/"));
 
 function isTyping(target: EventTarget | null): boolean {
   return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && target.type === "text");

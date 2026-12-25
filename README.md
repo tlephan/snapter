@@ -28,21 +28,21 @@ The macOS version is new and gets its features step by step. This page describes
   | Callout | `C` | A text box that points at something |
   | Rectangle, ellipse, line | `R` `O` `L` | `Shift` for squares, circles and straight lines |
   | Pen, highlighter | `P` `H` | Draw freely, or mark text |
-  | Step | `N` | 1, 2, 3… with every click |
-  | Blur | `B` | Makes an area unreadable |
+  | Step | `N` | 1, 2, 3… with every click. Delete one, and those after it move up |
+  | Blur | `B` | Makes an area unreadable, or covers it with a black box: *Hide with → Solid* |
   | Crop | `X` | Drag the edges, then `Enter` |
 
-  Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. `Ctrl+A` selects everything you drew, to move, recolor, duplicate or delete it together.
+  Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. To move, recolor, duplicate or delete several things together, drag a frame around them with *Select*, or add one after the other with `Shift+click`. While you are zoomed in, hold `Shift` for the frame, too. `Ctrl+A` selects everything you drew.
 - **Nothing is final.** The capture itself is never changed: arrows can be moved, text rewritten and a crop undone, also weeks later.
 - **Your captures stay at hand** in a column beside the picture, and all together under *All captures*. If you prefer them in a row along the bottom, choose *Settings → All captures panel → Bottom*. The arrow next to *All captures* hides them when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin. On a drive without one, such as a network drive, Snapter doesn't delete them.
-- **Old captures clean up after themselves.** Captures and recordings older than 60 days go to the Recycle Bin, counted from when they were taken. Snapter looks for them when it starts and every hour. The one that is open stays. To keep them all, turn off *Settings → Your captures → Delete captures older than 60 days*.
+- **Old captures clean up after themselves.** Captures and recordings older than 60 days go to the Recycle Bin, counted from when they were taken. Snapter looks for them when it starts and every hour. The one that is open stays. To keep a single one, point at its preview and click the bookmark. To keep them all, turn off *Settings → Your captures → Delete captures older than 60 days*.
 - **Copy or save the result.** `Ctrl+C` copies the picture with everything on it; `Ctrl+S` saves it as PNG or JPEG.
 - **Record a video.** *Record*, next to *Capture*, or `Ctrl+Shift+Print Screen`. Pick an area, a window or the whole screen as for a capture, then:
   - choose on the bar what is in it besides the picture: the **sound** the computer plays, the **microphone** (off until you turn it on) and the mouse **pointer**. It remembers your choice. Press *Record*, and after 3, 2, 1 it starts;
   - *Pause* or *Stop* it on the bar, which never shows in the video. *Discard* moves it to the Recycle Bin. The shortcut stops it, too. Recording a window records its place on the screen, so leave the window where it is;
   - watch it in the window. Drag the two handles below the video, or press `I` and `O` while it plays, to select a part: *Cut out* leaves it out, *Keep only* leaves everything else out. You can cut as often as you like, undo it, or restore it all weeks later;
   - `Ctrl+C` copies the video as a file, to paste in a chat, a mail or a folder. `Ctrl+S` saves it as MP4 (H.264 and AAC, 30 frames per second), which plays everywhere. *Picture of this frame* makes a capture you can draw on.
-- **Other pictures too.** Paste one (`Ctrl+V`), open a file (`Ctrl+O`) or drop it on the window.
+- **Other pictures too.** Paste them (`Ctrl+V`), open files (`Ctrl+O`) or drop them on the window, also several at once.
 - **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.
 - **At home on your desktop.** Tray icon, optional *Start with Windows*, light and dark theme, several monitors with different scaling, and shortcuts you can change.
 - **Ready for AI agents,** if you want: tell one to look at your screenshot, and it sees your arrows and notes. See [AI agents](#ai-agents).
@@ -112,22 +112,24 @@ An agent that can run programs, such as Claude Code, can get your captures with 
 
    ```text
    When I mention a screenshot, run `snapter-cli latest` and open the PNG file it prints.
+   If I mean the one I have open in Snapter, run `snapter-cli open` instead.
    To see something on my screen, ask me with `snapter-cli pick`. More: `snapter-cli --help`.
    ```
 
 ```text
 snapter-cli latest          the newest capture, with your edits
+snapter-cli open            the one that is open in the editor, also if it is an older one
 snapter-cli pick            asks you to pick an area, a window or a screen
 snapter-cli list            the newest captures, with their ids
 snapter-cli get <id>        one of them
 snapter-cli --help          all options and exit codes
 ```
 
-`latest`, `pick` and `get` write a PNG file and print its path. Without `--out <file>`, it goes to `%TEMP%\snapter` and is deleted after a day, the next time an agent gets a picture. A picture larger than 2000 × 2000 pixels is made to fit, unless `--full` is given. `--json` prints the details for scripts.
+All but `list` write a PNG file and print its path. Without `--out <file>`, it goes to `%TEMP%\snapter` and is deleted after a day, the next time an agent gets a picture. A picture larger than 2000 × 2000 pixels is made to fit, unless `--full` is given. `--json` prints the details for scripts.
 
 - **Snapter sends nothing itself, but an agent may.** What it gets usually goes to its AI provider. That is why this is off at first.
 - **Agents get the finished picture.** What you blurred or cropped away isn't in it, and there is no option to get the original. Window titles are left out unless the agent asks for them (`--titles`).
-- **Agents don't get recordings.** `latest` is the newest picture, also when there is a newer video.
+- **Agents don't get recordings.** `latest` is the newest picture, also when there is a newer video, and `open` fails while a video is open.
 - **You choose what `pick` shows.** The screen says that an AI agent asks, and `Esc` says no. The capture is kept with your others, but your clipboard and the editor stay as they are.
 - **This is no lock.** A program that runs as you can also read your files, including the library folder below.
 
@@ -143,15 +145,15 @@ snapter-cli --help          all options and exit codes
 │       ├── picture-1.png    a picture you put on it, if it is a canvas
 │       ├── Recording 20261224-153012-481.mp4   the video, if it is a recording
 │       ├── thumb.png        its preview
-│       └── info.json        its size, time and window title
+│       └── info.json        its size, time and window title, and whether you keep it
 └── logs\                    one file per day, kept for 14 days
 ```
 
-*Settings → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`.
+*Settings → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you keep them or turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`.
 
 > **Blur, crop and cuts apply to what you copy and save, not to the library.** `image.png`, the pictures on a canvas and the recorded video still have everything in them. Share what you copied or saved, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
 >
-> **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same.
+> **For a password or a key, a solid box is safer than a blur.** The details are gone from a blur, but someone who knows the font can try out which text would look the same. Choose *Hide with → Solid* in the panel of the Blur tool.
 
 ## Not included
 
