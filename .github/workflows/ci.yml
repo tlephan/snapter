@@ -41,7 +41,7 @@ jobs:
       - name: Test
         run: npm test
 
-  # The app is Windows code, so Ubuntu checks and builds it for Windows: with Rust's GNU target,
+  # Ubuntu checks and builds the Windows app: with Rust's GNU target,
   # and MinGW-w64 as the linker and resource compiler. The app that people install is built with
   # MSVC, on Windows (build.yml).
   #
@@ -142,6 +142,36 @@ jobs:
           shared-key: rust-tests
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
+
+      - name: Test
+        run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml
+
+  # The macOS app has code of its own (src-tauri/src/platform/macos/), which only a Mac can link. The
+  # lints and the tests are one job here: GitHub runs few Macs at a time for one account.
+  rust-macos:
+    name: Rust on macOS
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy --no-self-update
+          rustup default stable
+
+      # As above.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> ../target
+          shared-key: rust-macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: Clippy
+        run: cargo clippy --locked --profile ci --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
       - name: Test
         run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml

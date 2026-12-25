@@ -1,9 +1,9 @@
-# Tests the app and builds its Windows installer, at the same time.
+# Tests the app and builds its installers for Windows and macOS, all at the same time.
 #
-# - Run it by hand: Actions → Build → Run workflow. The installer is attached to the run.
+# - Run it by hand: Actions → Build → Run workflow. The installers are attached to the run.
 # - Push a version tag (git tag v0.1.0 && git push origin v0.1.0): the same build, then a draft
-#   release with the installer and that version's CHANGELOG section. Check it and publish it on
-#   the Releases page. There is no draft if a check fails.
+#   release with both installers and that version's CHANGELOG section. Check it and publish it on
+#   the Releases page. There is no draft if a check or one of the builds fails.
 name: Build
 
 on:
@@ -21,9 +21,23 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   build:
-    name: Windows x64
-    runs-on: windows-latest
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
+    strategy:
+      # The installer of one system is of use, also when the other one fails.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows x64
+            runner: windows-latest
+            artifact: snapter-windows-x64
+            installer: target/release/bundle/nsis/snapter_*-setup.exe
+          # The runner has an Apple chip, and so do the Macs this is for.
+          - name: macOS Apple silicon
+            runner: macos-latest
+            artifact: snapter-macos-arm64
+            installer: target/release/bundle/dmg/snapter_*.dmg
     defaults:
       run:
         shell: bash
@@ -53,7 +67,7 @@ jobs:
 
       # Not from GitHub itself, so it is pinned: a tag can be moved to other code.
       # A tag can use the cache of main, but not one of another tag. So only a run by hand on main
-      # keeps one; GitHub deletes it when it wasn't used for 7 days.
+      # keeps one; GitHub deletes it when it wasn't used for 7 days. Each system has its own.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           # Build output is at the project root (.cargo/config.toml), not in src-tauri/.
@@ -72,9 +86,9 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: snapter-windows-x64
+          name: ${{ matrix.artifact }}
           if-no-files-found: error
-          path: target/release/bundle/nsis/snapter_*-setup.exe
+          path: ${{ matrix.installer }}
 
   release:
     name: Draft release

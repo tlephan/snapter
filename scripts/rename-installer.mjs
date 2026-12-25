@@ -1,7 +1,8 @@
 // Runs after `npm run app:build` (npm "post" script).
 //
-// Tauri names the installer after productName: Snapter_<version>_x64-setup.exe. This renames it
-// to the command-line friendly "snapter_…", while the installed app keeps its name "Snapter".
+// Tauri names the installer after productName: Snapter_<version>_x64-setup.exe on Windows and
+// Snapter_<version>_aarch64.dmg on a Mac. This renames it to the command-line friendly "snapter_…",
+// while the installed app keeps its name "Snapter".
 
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, renameSync } from "node:fs";
@@ -28,18 +29,27 @@ function cargoTargetDir() {
   }
 }
 
+// The folder of each kind of installer, and how its name ends.
+const kinds = [
+  ["nsis", "-setup.exe"],
+  ["dmg", ".dmg"],
+];
+
 let found = 0;
 const targetDir = cargoTargetDir();
 for (const profile of ["release", "debug"]) {
-  const dir = join(targetDir, profile, "bundle", "nsis");
-  if (!existsSync(dir)) continue;
-  for (const name of readdirSync(dir)) {
-    if (!name.startsWith(`${productName}_`) || !name.endsWith("-setup.exe")) continue;
-    // Only the case differs, so on Windows this also replaces the one from an earlier build.
-    const to = join(dir, productName.toLowerCase() + name.slice(productName.length));
-    renameSync(join(dir, name), to);
-    console.log(`Installer: ${to}`);
-    found++;
+  for (const [folder, ending] of kinds) {
+    const dir = join(targetDir, profile, "bundle", folder);
+    if (!existsSync(dir)) continue;
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith(`${productName}_`) || !name.endsWith(ending)) continue;
+      // Only the case differs, which neither system tells apart, so this also replaces the one from
+      // an earlier build.
+      const to = join(dir, productName.toLowerCase() + name.slice(productName.length));
+      renameSync(join(dir, name), to);
+      console.log(`Installer: ${to}`);
+      found++;
+    }
   }
 }
 if (found === 0) {
