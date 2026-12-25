@@ -102,3 +102,22 @@ it("waits 0.4 s before saving, and 3 s before trying again", async () => {
   await vi.advanceTimersByTimeAsync(1);
   expect(save).toHaveBeenCalledTimes(2);
 });
+
+it("saves what changed or was dropped while the one before was saved", async () => {
+  const saved: [string, number][] = [];
+  let finishFirst = () => {};
+  const { saver } = setup((id, value) => {
+    saved.push([id, value]);
+    return id === "a" ? new Promise((resolve) => (finishFirst = resolve)) : Promise.resolve();
+  });
+  saver.change("a", 1);
+  saver.change("b", 1);
+  saver.change("c", 1);
+  const all = saver.flush();
+  saver.change("b", 2);
+  saver.forget("c");
+  finishFirst();
+  expect(await all).toBe(true);
+  expect(saved).toEqual([["a", 1], ["b", 2]]);
+  expect(saver.hasUnsaved).toBe(false);
+});

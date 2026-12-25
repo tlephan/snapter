@@ -9,6 +9,7 @@
 - **Quitting waits for a file that is being copied or saved,** instead of leaving half of it.
 - `F5` and `Ctrl+R` no longer load the window again while you type a text, which lost it.
 - Text and step numbers stay at the pointer when you drag while placing them.
+- A change could be lost if you kept drawing while Snapter was still saving another capture.
 - Captures and settings from versions before 0.6.0 no longer move over by themselves. If you still use one of those, install 0.8.0 first and start it once.
 
 ## 0.8.0 - 2026-12-25

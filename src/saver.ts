@@ -59,7 +59,10 @@ export class Saver<T> {
 
   private async saveAll(): Promise<void> {
     let failed = false;
-    for (const [id, value] of [...this.waiting]) {
+    for (const id of [...this.waiting.keys()]) {
+      // As it is now: while the one before was saved, it may have changed again, or been dropped.
+      if (!this.waiting.has(id)) continue;
+      const value = this.waiting.get(id)!;
       this.waiting.delete(id);
       try {
         await this.options.save(id, value);
