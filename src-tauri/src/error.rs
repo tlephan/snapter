@@ -14,6 +14,7 @@ pub enum AppError {
     #[error("Window error: {0}")]
     Tauri(#[from] tauri::Error),
 
+    #[cfg(windows)]
     #[error("Windows error: {0}")]
     Windows(#[from] windows::core::Error),
 
@@ -26,8 +27,28 @@ pub enum AppError {
     #[error("This capture is no longer in the library")]
     NotFound,
 
+    /// The user has to allow it first, in the system's settings.
+    #[cfg(target_os = "macos")]
+    #[error(
+        "macOS doesn't let Snapter see the screen yet. Allow it in System Settings \u{2192} Privacy \
+         & Security \u{2192} Screen & System Audio Recording. Then quit Snapter and open it again."
+    )]
+    ScreenNotAllowed,
+
     #[error("{0}")]
     Unavailable(String),
+}
+
+impl AppError {
+    /// Whether the user has to do something about it. The window then shows, although they may have
+    /// been in another program: without the message, nothing would seem to happen.
+    pub fn needs_the_user(&self) -> bool {
+        match self {
+            #[cfg(target_os = "macos")]
+            Self::ScreenNotAllowed => true,
+            _ => false,
+        }
+    }
 }
 
 impl From<png::EncodingError> for AppError {

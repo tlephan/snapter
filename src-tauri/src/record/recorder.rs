@@ -16,9 +16,10 @@ use super::frames::Screen;
 use super::media::{Buffer, Com, Writer, FPS, FRAME};
 use super::nv12::{self, Converter};
 use super::sound::{self, Kind, Mixer, Source};
-use crate::capture::{see_real_pixels, Rect};
+use crate::capture::Rect;
 use crate::error::AppResult;
 use crate::pixels::Pixels;
+use crate::platform::see_real_pixels;
 
 /// With more pictures than this waiting for the encoder, some are left out: the computer can't
 /// keep up, and they would fill the memory.

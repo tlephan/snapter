@@ -1,17 +1,15 @@
 //! Snapter: fast, local screenshots with a simple editor.
 //!
 //! Architecture:
-//! - `capture`      reads the screens, lets the user pick, hands the pixels on
-//!   - `screen`     one picture of all screens (GDI), the monitors and the windows
-//!   - `overlay`    the full-screen window to pick an area on, drawn natively
+//! - `capture`      a capture from start to end: freeze the screens, pick, hand the pixels on
 //!   - `select`     what the pointer selects (pure logic)
-//! - `record`       records an area as a video, with sound
-//! - `paint`        drawing with GDI, for the overlay and the recording bar
+//!   - `look`       what the overlay shows, and where (pure logic)
+//! - `platform`     what differs between Windows and macOS: the screens, the overlay to pick an area
+//!   on, the clipboard, the Recycle Bin, the "Save as" dialog and the default shortcuts
+//! - `record`       records an area as a video, with sound (Windows only so far)
 //! - `pixels`       an image in memory: PNG, JPEG, clipboard bitmap, previews
-//! - `clipboard`    puts an image or a recording on the clipboard
 //! - `library`      the captures on disk, one folder each
-//! - `recycle`      moves a capture to the Recycle Bin, or leaves it
-//! - `save_dialog`  the Windows "Save as" dialog
+//! - `save_dialog`  what is saved to a file, and its name
 //! - `config`       `config.json` settings, written atomically
 //! - `logs`         daily log files, kept for 14 days
 //! - `window_state` remembers window placement (multi-monitor / DPI safe)
@@ -19,25 +17,29 @@
 //! - `shortcuts`    system-wide shortcuts that start a capture
 //! - `commands`     the IPC surface used by the UI
 //! - `cli`          command-line options
-//! - `agent`        gives captures to AI agents, through the program `snapter-cli`
+//! - `agent`        gives captures to AI agents, through the program `snapter-cli` (Windows only so
+//!   far)
 
-#[cfg(not(windows))]
-compile_error!("Snapter captures the screen with Windows APIs and builds for Windows only.");
+// Shared code that only recording and AI agents use, which aren't on macOS yet.
+#![cfg_attr(target_os = "macos", allow(dead_code))]
 
+#[cfg(not(any(windows, target_os = "macos")))]
+compile_error!("Snapter runs on Windows and macOS. Another system needs a module in src/platform.");
+
+#[cfg(windows)]
 mod agent;
 mod capture;
 mod cli;
-mod clipboard;
 mod commands;
 mod config;
 mod error;
 mod library;
 mod logs;
-mod paint;
 mod paths;
 mod pixels;
+mod platform;
+#[cfg(windows)]
 mod record;
-mod recycle;
 mod save_dialog;
 mod shortcuts;
 #[cfg(test)]
@@ -59,6 +61,8 @@ use crate::error::AppResult;
 use crate::library::Library;
 use crate::paths::AppPaths;
 use crate::pixels::Pixels;
+#[cfg(target_os = "macos")]
+use crate::platform::{agent, record};
 
 pub const MAIN_WINDOW: &str = "main";
 /// Port of the Vite dev server (`build.devUrl` in tauri.conf.json).
@@ -66,7 +70,7 @@ const DEV_SERVER_PORT: u16 = 1430;
 /// The window went to the tray. The page doesn't notice, and a video would play on.
 const EVENT_HIDDEN: &str = "app:hidden";
 /// Previews are loaded as `http://capture.localhost/<id>`, and recordings from
-/// `http://capture.localhost/video/<id>`.
+/// `http://capture.localhost/video/<id>`. On macOS they start with `capture://localhost/` instead.
 const LIBRARY_SCHEME: &str = "capture";
 /// Most bytes of a video sent at once. The page asks for the next ones when it needs them.
 const VIDEO_PART: u64 = 4 * 1024 * 1024;
@@ -360,8 +364,12 @@ fn run_app(command: cli::Command) {
         .expect("failed to start Snapter");
 
     app.run(|app, event| {
-        if let RunEvent::Exit = event {
-            on_exit(app);
+        match event {
+            RunEvent::Exit => on_exit(app),
+            // The app's icon in the Dock.
+            #[cfg(target_os = "macos")]
+            RunEvent::Reopen { .. } => reveal_main_window(app),
+            _ => {}
         }
     });
 }
@@ -379,7 +387,7 @@ fn setup(
     let start_hidden = command != cli::Command::Open { minimized: false };
     let config = ConfigStore::load(paths.config.clone());
 
-    // The registry is the source of truth for "launch at startup".
+    // The system is the source of truth for "launch at startup": the registry on Windows.
     {
         use tauri_plugin_autostart::ManagerExt;
         match app.autolaunch().is_enabled() {
@@ -407,6 +415,7 @@ fn setup(
         .get_webview_window(MAIN_WINDOW)
         .ok_or("the main window is missing from tauri.conf.json")?;
     window_state::restore(&window, &snapshot);
+    platform::set_up(app.handle())?;
     // The tray icon is a convenience, so the app also starts without one.
     if let Err(err) = tray::create(app.handle()) {
         log::error!("no tray icon: {err}");
@@ -609,21 +618,11 @@ fn log_plugin(paths: &AppPaths) -> tauri::plugin::TauriPlugin<tauri::Wry> {
     builder.build()
 }
 
-/// Prints `--help` / `--version` output. Release builds are GUI programs without a console of
-/// their own, so borrow the terminal's console, if any.
+/// Prints `--help` / `--version` output.
 fn print_to_terminal(text: &str) {
     use std::io::Write;
 
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn AttachConsole(process_id: u32) -> i32;
-    }
-    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
-    // SAFETY: a plain Win32 call without pointers. It fails harmlessly when there is no
-    // parent console, or we already have one.
-    unsafe {
-        AttachConsole(ATTACH_PARENT_PROCESS);
-    }
+    platform::borrow_terminal();
     let mut out = std::io::stdout().lock();
     let _ = out.write_all(text.as_bytes());
     let _ = out.flush();

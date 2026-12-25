@@ -4,6 +4,7 @@
 //! pressed.
 
 use std::ffi::c_void;
+use std::rc::Rc;
 
 use windows::core::BOOL;
 use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
@@ -24,7 +25,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TRANSPARENT,
 };
 
-use super::select::{Monitor, Point, Rect, WindowInfo};
+use crate::capture::{Monitor, Point, Rect, WindowInfo};
 use crate::error::{AppError, AppResult};
 use crate::pixels::Pixels;
 
@@ -163,7 +164,7 @@ pub struct Snapshot {
 impl Snapshot {
     /// Takes a picture of `bounds`. The time this takes grows with the size: about 10 ms per
     /// million pixels, nearly all of it spent by Windows.
-    pub fn take(bounds: Rect, include_pointer: bool) -> AppResult<Self> {
+    pub fn take(bounds: Rect, include_pointer: bool) -> AppResult<Rc<Self>> {
         let image = Dib::new(bounds.width, bounds.height)?;
         copy_screens(&image, bounds)?;
         if include_pointer {
@@ -171,13 +172,13 @@ impl Snapshot {
                 pointer.draw(&image);
             }
         }
-        Ok(Self {
+        Ok(Rc::new(Self {
             bounds,
             monitors: monitors(),
             windows: windows(bounds),
             pointer: pointer(),
             image,
-        })
+        }))
     }
 
     /// The part of the picture in `rect`, or None if it is on no screen.
@@ -483,11 +484,8 @@ mod tests {
     /// Only looks at the screens and windows there are. It takes no picture of them.
     #[test]
     fn finds_the_screens_and_what_is_on_them() {
-        use windows::Win32::UI::HiDpi::{
-            SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-        };
-        // SAFETY: a plain call that applies to this thread only, as in a capture.
-        unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+        // As in a capture.
+        crate::platform::see_real_pixels();
         let everything = all_screens();
         assert!(!everything.is_empty());
         let screens = monitors();

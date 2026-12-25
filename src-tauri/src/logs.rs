@@ -151,6 +151,8 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Only Windows keeps a file that is open.
+    #[cfg(windows)]
     #[test]
     fn leaves_what_it_cannot_or_must_not_delete() {
         use std::os::windows::ffi::OsStringExt;

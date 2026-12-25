@@ -38,9 +38,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 use super::clock::{Time, SECOND};
 use super::recorder::Options;
 use super::Finished;
-use crate::capture::{from_win, monitors, take_keyboard, Dib, Monitor, Rect};
+use crate::capture::{Monitor, Rect};
 use crate::error::AppResult;
-use crate::paint::{fill, fill_ring, font, rgb, text_out, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
+use crate::platform::overlay::take_keyboard;
+use crate::platform::paint::{
+    fill, fill_ring, font, rgb, text_out, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT,
+};
+use crate::platform::screen::{from_win, monitors, Dib};
 
 const CLASS: PCWSTR = w!("SnapterRecording");
 /// Not in `windows` yet: the pointer left the window.

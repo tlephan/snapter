@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{PhysicalPosition, PhysicalRect, PhysicalSize, Runtime, WebviewWindow, Window};
 
 use crate::config::{Config, ConfigStore};
+use crate::platform;
 
 const MIN_W: u32 = 400;
 const MIN_H: u32 = 300;
@@ -41,7 +42,7 @@ pub fn restore<R: Runtime>(window: &WebviewWindow<R>, config: &Config) {
         place_in_the_middle(window);
     }
     apply_theme(window, &config.settings.theme);
-    disable_transitions(window);
+    platform::disable_transitions(window);
 }
 
 /// Gives the window its first size, in the middle of the primary screen. Windows may have made it
@@ -118,27 +119,6 @@ fn placement(
             maximized: false,
         }),
         _ => before,
-    }
-}
-
-/// Turns off the window's fade when it hides, so a capture right after doesn't catch it.
-fn disable_transitions<R: Runtime>(window: &WebviewWindow<R>) {
-    use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED};
-    let Ok(hwnd) = window.hwnd() else {
-        return;
-    };
-    let yes = windows::core::BOOL::from(true);
-    // SAFETY: our own window, and a pointer to a local of the size given.
-    let result = unsafe {
-        DwmSetWindowAttribute(
-            hwnd,
-            DWMWA_TRANSITIONS_FORCEDISABLED,
-            (&raw const yes).cast(),
-            size_of_val(&yes) as u32,
-        )
-    };
-    if let Err(err) = result {
-        log::warn!("could not turn off window transitions: {err}");
     }
 }
 

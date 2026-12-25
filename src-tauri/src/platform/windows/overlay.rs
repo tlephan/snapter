@@ -34,38 +34,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_RBUTTONUP, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
+use super::paint::{fill, fill_ring, font, text_out, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
 use super::screen::{Dib, Snapshot};
-use super::select::{Point, Rect, Selection, Selector};
+use crate::capture::{Look, Point, Purpose, Rect, Selection, Selector, CELLS};
 use crate::error::AppResult;
-use crate::paint::{fill, fill_ring, font, text_out, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
 
 const CLASS: PCWSTR = w!("SnapterOverlay");
-const HINT: &str =
-    "Drag to take an area   \u{b7}   Click to take a window   \u{b7}   Enter: whole screen   \u{b7}   Esc: cancel";
-/// The user didn't press a key for this one, so it says where it comes from.
-const HINT_FOR_AGENT: &str =
-    "An AI agent asks for a capture   \u{b7}   Drag: area   \u{b7}   Click: window   \u{b7}   Enter: whole screen   \u{b7}   Esc: cancel";
-const HINT_FOR_RECORDING: &str =
-    "Drag to record an area   \u{b7}   Click to record a window   \u{b7}   Enter: whole screen   \u{b7}   Esc: cancel";
-
-/// What the user picks for, which the hint at the top says.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Purpose {
-    Capture,
-    Agent,
-    Recording,
-}
-
-// Sizes at 100% scaling.
-const FRAME: f64 = 2.0;
-const TEXT_SIZE: f64 = 14.0;
-const LABEL_HEIGHT: f64 = 26.0;
-const HINT_HEIGHT: f64 = 38.0;
-const HINT_TOP: f64 = 28.0;
-const PANEL_DISTANCE: f64 = 22.0;
-const CELL: f64 = 7.0;
-/// Pixels across the magnifier. Odd, so the pointer's pixel is in the middle.
-const CELLS: i32 = 17;
 
 /// Shows `shot` over the screens until the user picks something. None: they changed their mind.
 /// `asked` is when that was wanted.
@@ -80,13 +54,8 @@ pub fn select(
         shot.windows.clone(),
         shot.pointer,
     );
-    let hint = match purpose {
-        Purpose::Capture => HINT,
-        Purpose::Agent => HINT_FOR_AGENT,
-        Purpose::Recording => HINT_FOR_RECORDING,
-    };
-    let canvas = Canvas::new(shot.clone(), hint)?;
-    let look = Look::of(&selector, shot.bounds, &canvas);
+    let canvas = Canvas::new(shot.clone(), purpose.hint())?;
+    let look = canvas.look(&selector);
     // Drawn before the window shows, so it never flashes empty.
     for area in look.areas() {
         canvas.compose(area, &look);
@@ -134,7 +103,7 @@ struct Overlay {
 impl Overlay {
     /// Redraws what changed since the last time.
     fn refresh(&mut self) {
-        let look = Look::of(&self.selector, self.bounds, &self.canvas);
+        let look = self.canvas.look(&self.selector);
         let dirty = look.changes(&self.look);
         if dirty.is_empty() {
             return;
@@ -367,75 +336,8 @@ impl Drop for Window {
     }
 }
 
-/// Everything on the overlay besides the dimmed picture, in the window's coordinates.
-#[derive(Debug, Clone, PartialEq)]
-struct Look {
-    target: Rect,
-    /// The frame's outer edge.
-    frame: Rect,
-    frame_width: i32,
-    /// The magnifier and the size below it.
-    panel: Rect,
-    label_height: i32,
-    /// The pixel in the middle of the magnifier.
-    pointer: Point,
-    label: String,
-    hint: Option<Rect>,
-    text_size: i32,
-}
-
+/// Which parts of the window to draw.
 impl Look {
-    fn of(selector: &Selector, bounds: Rect, canvas: &Canvas) -> Self {
-        let monitor = selector.monitor();
-        let screen = monitor.rect.offset(-bounds.x, -bounds.y);
-        let px = |size: f64| (size * monitor.scale).round() as i32;
-        let pointer = Point {
-            x: selector.pointer().x - bounds.x,
-            y: selector.pointer().y - bounds.y,
-        };
-        let target = selector.target().rect.offset(-bounds.x, -bounds.y);
-        let frame_width = px(FRAME).max(1);
-        let everything = Rect::new(0, 0, bounds.width, bounds.height);
-
-        let label_height = px(LABEL_HEIGHT);
-        let side = px(CELL) * CELLS + 2;
-        let panel = place_panel(
-            pointer,
-            (side, side - 1 + label_height),
-            px(PANEL_DISTANCE),
-            screen,
-        );
-
-        let text_size = px(TEXT_SIZE);
-        // In the way while dragging, and it has done its job by then.
-        let hint = (!selector.is_dragging())
-            .then(|| {
-                let width = canvas.hint_width(text_size) + 2 * px(18.0);
-                Rect::new(
-                    screen.x + (screen.width - width) / 2,
-                    screen.y + px(HINT_TOP),
-                    width,
-                    px(HINT_HEIGHT),
-                )
-            })
-            // Never over what is being pointed at.
-            .filter(|hint| {
-                !hint.inflate(px(24.0)).contains(pointer) && panel.intersect(hint).is_empty()
-            });
-
-        Self {
-            target,
-            frame: target.inflate(frame_width).intersect(&everything),
-            frame_width,
-            panel,
-            label_height,
-            pointer,
-            label: format!("{} \u{d7} {}", target.width, target.height),
-            hint,
-            text_size,
-        }
-    }
-
     /// The areas where this is more than the dimmed picture.
     fn areas(&self) -> Vec<Rect> {
         merged([self.frame, self.panel].into_iter().chain(self.hint))
@@ -497,18 +399,6 @@ fn merged(areas: impl IntoIterator<Item = Rect>) -> Vec<Rect> {
     merged
 }
 
-/// Below and to the right of the pointer, or on the other side where that runs off the screen.
-fn place_panel(pointer: Point, (width, height): (i32, i32), distance: i32, screen: Rect) -> Rect {
-    let mut at = Rect::new(pointer.x + distance, pointer.y + distance, width, height);
-    if at.right() > screen.right() {
-        at.x = pointer.x - distance - width;
-    }
-    if at.bottom() > screen.bottom() {
-        at.y = pointer.y - distance - height;
-    }
-    at
-}
-
 /// The picture, its dimmed copy, and a third one to put the next frame together on.
 struct Canvas {
     shot: Rc<Snapshot>,
@@ -538,6 +428,10 @@ impl Canvas {
             back,
             fonts: RefCell::new(Vec::new()),
         })
+    }
+
+    fn look(&self, selector: &Selector) -> Look {
+        Look::of(selector, self.shot.bounds, |size| self.hint_width(size))
     }
 
     fn area(&self) -> Rect {
@@ -718,8 +612,10 @@ fn copy(to: HDC, area: Rect, from: HDC) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::select::{Monitor, WindowInfo};
     use super::*;
+    use crate::capture::{Monitor, WindowInfo};
+
+    const HINT: &str = "Drag to take an area";
 
     /// Two screens, the right one at 200%, with one window. The picture is a gradient.
     fn snapshot() -> Rc<Snapshot> {
@@ -762,7 +658,7 @@ mod tests {
     fn lights_up_the_target_and_dims_the_rest() {
         let shot = snapshot();
         let canvas = Canvas::new(shot.clone(), HINT).unwrap();
-        let look = Look::of(&selector(&shot), shot.bounds, &canvas);
+        let look = canvas.look(&selector(&shot));
         assert_eq!(look.target, Rect::new(100, 200, 300, 300));
         assert_eq!(look.label, "300 \u{d7} 300");
         canvas.compose(canvas.area(), &look);
@@ -785,7 +681,7 @@ mod tests {
         let shot = snapshot();
         let canvas = Canvas::new(shot.clone(), HINT).unwrap();
         let mut selector = selector(&shot);
-        let mut look = Look::of(&selector, shot.bounds, &canvas);
+        let mut look = canvas.look(&selector);
         // The first frame, on a canvas that starts as the dimmed picture.
         for area in look.areas() {
             canvas.compose(area, &look);
@@ -807,7 +703,7 @@ mod tests {
             if step == 2 {
                 selector.press();
             }
-            let next = Look::of(&selector, shot.bounds, &canvas);
+            let next = canvas.look(&selector);
             for area in next.changes(&look) {
                 canvas.compose(area, &next);
             }
@@ -838,7 +734,7 @@ mod tests {
             (seed % below as u32) as i32
         };
         let mut selector = selector(&shot);
-        let mut look = Look::of(&selector, shot.bounds, &canvas);
+        let mut look = canvas.look(&selector);
         canvas.compose(canvas.area(), &look);
         for step in 0..120 {
             let at = selector.pointer();
@@ -861,7 +757,7 @@ mod tests {
                 _ => {}
             }
             selector.move_to(to);
-            let next = Look::of(&selector, shot.bounds, &canvas);
+            let next = canvas.look(&selector);
             for area in next.changes(&look) {
                 canvas.compose(area, &next);
             }
@@ -880,7 +776,7 @@ mod tests {
         selector.press();
         let mut drag = |x, y| {
             selector.move_to(Point { x, y });
-            Look::of(&selector, shot.bounds, &canvas)
+            canvas.look(&selector)
         };
         let (before, after) = (drag(600, 700), drag(604, 703));
         let redrawn: i32 = after
@@ -892,21 +788,12 @@ mod tests {
         assert!(redrawn * 5 < lit, "{redrawn} of {lit} pixels");
     }
 
-    #[test]
-    fn the_panel_stays_on_its_screen() {
-        let screen = Rect::new(0, 0, 1000, 800);
-        let place = |x, y| place_panel(Point { x, y }, (120, 150), 20, screen);
-        assert_eq!(place(100, 100), Rect::new(120, 120, 120, 150));
-        assert_eq!(place(990, 100), Rect::new(850, 120, 120, 150));
-        assert_eq!(place(990, 790), Rect::new(850, 620, 120, 150));
-    }
-
     /// An overlay on a window that is never shown. The window goes last.
     fn overlay() -> (Overlay, Window) {
         let shot = snapshot();
         let selector = selector(&shot);
         let canvas = Canvas::new(shot.clone(), HINT).unwrap();
-        let look = Look::of(&selector, shot.bounds, &canvas);
+        let look = canvas.look(&selector);
         let window = Window::create(shot.bounds).unwrap();
         let overlay = Overlay {
             hwnd: window.0,

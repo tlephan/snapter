@@ -18,12 +18,12 @@ use tauri_plugin_opener::OpenerExt;
 
 use crate::agent;
 use crate::capture::{self, Mode};
-use crate::clipboard;
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
 use crate::library::{CaptureInfo, Kind, MAX_AGE_DAYS};
 use crate::paths::{copy_atomic, write_atomic};
 use crate::pixels::Pixels;
+use crate::platform::{self, clipboard};
 use crate::record;
 use crate::save_dialog;
 use crate::shortcuts;
@@ -105,7 +105,7 @@ fn shortcut_problems(state: &AppState) -> ShortcutProblems {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone(),
-        print_screen_taken: shortcuts::print_screen_is_windows_own(),
+        print_screen_taken: platform::shortcuts::print_screen_is_taken(),
     }
 }
 
@@ -344,8 +344,7 @@ impl Dialog {
             file,
             owner: app
                 .get_webview_window(MAIN_WINDOW)
-                .and_then(|window| window.hwnd().ok())
-                .map(|hwnd| hwnd.0 as isize),
+                .and_then(|window| platform::handle_of(&window)),
             folder: match file {
                 save_dialog::File::Image => path.picture_dir().ok(),
                 save_dialog::File::Video => path.video_dir().ok(),
@@ -362,7 +361,8 @@ impl Dialog {
     ) -> AppResult<Option<String>> {
         let folder = state.config.snapshot().save_folder.or(self.folder);
         let name = suggested_name(state, id);
-        let Some(path) = save_dialog::ask(self.file, self.owner, folder.as_deref(), &name)? else {
+        let path = platform::save_dialog::ask(self.file, self.owner, folder.as_deref(), &name)?;
+        let Some(path) = path else {
             return Ok(None);
         };
         save_as(state, path, write)
@@ -419,7 +419,7 @@ fn suggested_name(state: &AppState, id: &str) -> String {
     format!("{kind} {}", when.format("%Y-%m-%d %H%M%S"))
 }
 
-/// Shows the file saved last in Explorer.
+/// Shows the file saved last in Explorer or the Finder.
 #[tauri::command]
 pub async fn show_saved_file(app: AppHandle, state: State<'_, AppState>) -> AppResult<()> {
     let path: Option<PathBuf> = state
@@ -443,12 +443,11 @@ pub async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppRes
         .map_err(|err| AppError::Unavailable(err.to_string()))
 }
 
-/// Windows Settings → Accessibility → Keyboard, where Print Screen is set to open the Snipping
-/// Tool or not.
+/// The system's settings for the keyboard, where it keeps shortcuts for itself.
 #[tauri::command]
 pub async fn open_keyboard_settings(app: AppHandle) -> AppResult<()> {
     app.opener()
-        .open_url("ms-settings:easeofaccess-keyboard", None::<&str>)
+        .open_url(platform::KEYBOARD_SETTINGS, None::<&str>)
         .map_err(|err| AppError::Unavailable(err.to_string()))
 }
 

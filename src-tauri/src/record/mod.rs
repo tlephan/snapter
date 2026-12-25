@@ -27,11 +27,12 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::capture::{self, all_screens, Captured, Rect, Stored};
-use crate::clipboard;
+use crate::capture::{self, Captured, Rect, Stored};
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
 use crate::library::{CaptureInfo, Kind};
+use crate::platform::screen::all_screens;
+use crate::platform::{self, clipboard};
 use crate::tray;
 use crate::{reveal_main_window, AppState};
 use bar::{Action, Model, Phase, View};
@@ -98,7 +99,7 @@ pub fn end() {
 
 fn run(app: &AppHandle, hide_window: bool) -> AppResult<()> {
     media::check()?;
-    capture::see_real_pixels();
+    platform::see_real_pixels();
     let hidden = hide_window && capture::hide_main_window(app);
     let show_again = || {
         if hidden {
