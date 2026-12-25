@@ -25,6 +25,8 @@ export const api = {
   loadEdits: (id: string) => invoke<string | null>("load_edits", { id }),
   saveEdits: (id: string, json: string) => invoke<void>("save_edits", { id, json }),
   saveThumb: (id: string, image: Pixels) => sendImage<void>("save_thumb", image, id),
+  /** The ids of the captures that are old enough to be deleted by themselves, oldest first. */
+  oldCaptures: () => invoke<string[]>("old_captures"),
   deleteCapture: (id: string) => invoke<void>("delete_capture", { id }),
   importImage: (image: Pixels) => sendImage<CaptureInfo>("import_image", image),
   newCanvas: () => invoke<CaptureInfo>("new_canvas"),

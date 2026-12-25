@@ -354,6 +354,9 @@ input[type="range"] {
 
 /* Windows 11-style toggle switch */
 .toggle {
+  /* Keeps the hidden checkbox at its switch. Otherwise it stays behind when the settings scroll, and
+     the whole dialog scrolls to it on a click. */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 12px;

@@ -41,6 +41,9 @@ pub const THUMB_HEIGHT: u32 = 240;
 const MAX_EDITS: usize = 32 * 1024 * 1024;
 const MAX_TITLE: usize = 200;
 const MAX_PICTURES: u32 = 999;
+/// Captures older than this are deleted by themselves, unless the user turned that off
+/// (`Settings::auto_delete`). The Settings dialog and the README name it, too.
+pub const MAX_AGE_DAYS: i64 = 60;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -253,6 +256,15 @@ impl Library {
     /// The same without recordings.
     pub fn list_pictures(&self, limit: usize) -> AppResult<Vec<CaptureInfo>> {
         self.list_if(None, limit, |info| info.duration.is_none())
+    }
+
+    /// The ids of the captures taken before `time`, oldest first. Folders that aren't listed as
+    /// captures are left out here as well.
+    pub fn taken_before(&self, time: DateTime<Local>) -> AppResult<Vec<String>> {
+        // Ids sort by time.
+        let first_kept = time.format(ID_FORMAT).to_string();
+        let captures = self.list(Some(&first_kept), usize::MAX)?;
+        Ok(captures.into_iter().rev().map(|info| info.id).collect())
     }
 
     fn list_if(
@@ -499,6 +511,25 @@ mod tests {
         let newest = lib.0.list(None, 2).unwrap();
         assert_eq!(newest, [same_moment, second.clone()]);
         assert_eq!(lib.0.list(Some(&second.id), 2).unwrap(), [first]);
+    }
+
+    #[test]
+    fn finds_what_was_taken_before_a_time() {
+        let lib = Scratch::new("old");
+        let at = |second| {
+            Local
+                .with_ymd_and_hms(2026, 12, 24, 15, 30, second)
+                .unwrap()
+        };
+        let ids: Vec<String> = (1..=4).map(|second| lib.add(second).id).collect();
+        // Neither a capture that isn't finished, nor a folder of the user.
+        lib.0.create(at(0), 2, 1, "", Kind::Recording).unwrap();
+        fs::create_dir(lib.0.dir.join("20200101 holiday")).unwrap();
+
+        assert!(lib.0.taken_before(at(1)).unwrap().is_empty());
+        assert_eq!(lib.0.taken_before(at(3)).unwrap(), ids[..2], "oldest first");
+        let later = at(4) + chrono::TimeDelta::milliseconds(1);
+        assert_eq!(lib.0.taken_before(later).unwrap(), ids);
     }
 
     #[test]

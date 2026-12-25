@@ -33,6 +33,8 @@ export interface Settings {
   capturesPosition: "bottom" | "left";
   closeToTray: boolean;
   launchAtStartup: boolean;
+  /** Move captures older than 60 days to the Recycle Bin. */
+  autoDelete: boolean;
   agentAccess: boolean;
 }
 

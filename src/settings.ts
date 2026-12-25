@@ -35,6 +35,7 @@ type Toggle =
   | "recordPointer"
   | "closeToTray"
   | "launchAtStartup"
+  | "autoDelete"
   | "agentAccess";
 
 export class SettingsDialog {

@@ -66,6 +66,8 @@ const SIZE_LABELS: Record<DrawnType, string> = {
   blur: "Strength",
 };
 const GONE = "This capture is no longer in the library";
+/** How often to look for captures that are old enough to be deleted. */
+const OLD_INTERVAL = 60 * 60 * 1000;
 /** For an AI agent. */
 const MISSING_EDITS = "Some of what the user drew on this capture can't be read, so it may show what they hid.";
 
@@ -76,6 +78,10 @@ export class App {
   private dialog!: SettingsDialog;
   private settings!: Settings;
   private openId: string | null = null;
+  /** The capture that was asked for last. It may still be loading. */
+  private wantedId: string | null = null;
+  /** Old captures that couldn't be deleted. They aren't tried again until the next start. */
+  private readonly undeletable = new Set<string>();
   /** Counts openings, so one that is overtaken by the next stops. */
   private turn = 0;
   private toolsTimer = 0;
@@ -157,6 +163,7 @@ export class App {
     const latest = data.captures[0];
     if (latest && this.turn === 0) await this.open(latest.id);
     await api.appReady();
+    void this.deleteOld();
   }
 
   /* ---------------------------------------------------------------- captures */
@@ -176,6 +183,7 @@ export class App {
   }
 
   private async open(id: string, isNew = false): Promise<void> {
+    this.wantedId = id;
     if (id === this.openId) return;
     const turn = ++this.turn;
     this.player.pause();
@@ -251,6 +259,50 @@ export class App {
   }
 
   private async deleteCapture(id: string): Promise<void> {
+    try {
+      if (await this.recycle(id)) toast("Moved to the Recycle Bin");
+    } catch (err) {
+      toast(errorText(err), { kind: "error" });
+    }
+  }
+
+  /**
+   * Deletes the captures that are older than 60 days, if the user wants that, and looks again in an
+   * hour: the app may run for weeks. What is in use stays until a later time.
+   */
+  private async deleteOld(): Promise<void> {
+    let count = 0;
+    try {
+      for (const id of this.settings.autoDelete ? await api.oldCaptures() : []) {
+        // Edits on their way to the disk still count as unsaved.
+        await this.saver.flush();
+        // Each takes most of a second, so a lot may have happened since the one before.
+        if (!this.settings.autoDelete || this.results.size > 0) break;
+        const inUse = id === this.openId || id === this.wantedId || this.saver.peek(id) !== undefined;
+        if (inUse || this.undeletable.has(id)) continue;
+        try {
+          if (await this.recycle(id)) count++;
+        } catch (err) {
+          // Without a Recycle Bin it is the same for all of them, so the others wait.
+          this.undeletable.add(id);
+          throw err;
+        }
+      }
+    } catch (err) {
+      void api.log("warn", `couldn't delete old captures: ${errorText(err)}`);
+    }
+    if (count > 0) {
+      this.say(`Moved ${count} old ${count === 1 ? "capture" : "captures"} to the Recycle Bin`);
+      void api.log("info", `moved ${count} old capture(s) to the Recycle Bin`);
+    }
+    window.setTimeout(() => void this.deleteOld(), OLD_INTERVAL);
+  }
+
+  /**
+   * Moves a capture to the Recycle Bin. Returns false if it was gone already. If Windows can't, it
+   * comes back, and this fails.
+   */
+  private async recycle(id: string): Promise<boolean> {
     const capture = this.strip.info(id);
     if (id === this.openId) this.editor.endTyping();
     const unsaved = this.saver.peek(id);
@@ -260,14 +312,16 @@ export class App {
     await this.saver.flush();
     try {
       await api.deleteCapture(id);
-      toast("Moved to the Recycle Bin");
     } catch (err) {
-      if (errorText(err) === GONE) return;
+      if (errorText(err) === GONE) return false;
       if (capture) this.strip.add(capture, true);
       if (unsaved) this.saver.change(id, unsaved);
       this.showState();
-      toast(errorText(err), { kind: "error" });
+      throw err;
     }
+    // Scrolling may have listed it again while Windows was still at it.
+    if (this.strip.info(id)) this.forget(id);
+    return true;
   }
 
   /** Takes a deleted capture off the window. */
