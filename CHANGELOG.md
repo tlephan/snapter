@@ -12,6 +12,7 @@
 - Text and step numbers stay at the pointer when you drag while placing them.
 - A change could be lost if you kept drawing while Snapter was still saving another capture.
 - AI agents no longer get the open capture if some of what you drew on it can't be read, since a blur may be missing. For other captures, this was so before.
+- A click on one of the lower switches in Settings no longer pushes the title and half of the settings out of the window.
 - Captures and settings from versions before 0.6.0 no longer move over by themselves. If you still use one of those, install 0.8.0 first and start it once.
 
 ## 0.8.0 - 2026-12-25
