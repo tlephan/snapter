@@ -160,7 +160,7 @@ fn is_usable(ws: &WindowState, screens: &[Screen]) -> bool {
     let on_screen = screens.iter().any(|(p, s)| {
         let (ml, mt) = (p.x, p.y);
         let (mr, mb) = (p.x + s.width as i32, p.y + s.height as i32);
-        let horizontal_overlap = right.min(mr) - left.max(ml);
+        let horizontal_overlap = right.min(mr).saturating_sub(left.max(ml));
         horizontal_overlap >= 120 && top >= mt - 16 && top <= mb - 48
     });
     screens.is_empty() || on_screen
@@ -207,6 +207,7 @@ mod tests {
             (at(100, 1033), false),
             // A damaged config.
             (at(i32::MAX, 50), false),
+            (at(i32::MIN, 50), false),
             (
                 WindowState {
                     width: 399,
