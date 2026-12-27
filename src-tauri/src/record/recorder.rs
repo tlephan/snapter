@@ -368,7 +368,7 @@ mod tests {
         let path = std::env::temp_dir().join(format!("snapter-screen-{}.mp4", std::process::id()));
         let picked = Rect::new(0, 0, 320, 200);
         see_real_pixels();
-        let (within, step) = system::screen_of(picked);
+        let (within, step) = system::screens_of(picked);
         let area = Area::of(picked, within, step).unwrap();
         let options = Options {
             sound: false,

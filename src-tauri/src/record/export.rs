@@ -198,7 +198,21 @@ mod tests {
         let (width, height) = (size.0 as usize, size.1 as usize);
         let reader = Reader::open(path, size).unwrap();
         assert!(reader.has_sound);
-        let is_near = |a: u8, b: u8| a.abs_diff(b) <= 4;
+        // Encoders go by blocks of 16 pixels. Where the picture ends within one, its last pixels are
+        // less exact. How much differs from one computer to the next, so the output says it.
+        let (last_column, last_row) = (width / 16 * 16, height / 16 * 16);
+        let mut worst = 0;
+        let mut check = |is: u8, was: u8, x: usize, y: usize, at: Time| {
+            let off = is.abs_diff(was);
+            let is_last = x >= last_column || y >= last_row;
+            assert!(
+                off <= if is_last { 12 } else { 4 },
+                "{size:?} at {at}: {is} instead of {was} at {x}, {y}"
+            );
+            if is_last {
+                worst = worst.max(off);
+            }
+        };
         let all = 0..Time::MAX;
         reader.seek(&all).unwrap();
         let (mut pictures, mut heard) = (Vec::new(), Vec::new());
@@ -208,12 +222,17 @@ mod tests {
             let light = picture[width / 4];
             for y in [0, height / 3, height - 1] {
                 let row = &picture[y * width..][..width];
-                assert!(is_near(row[8], light) && is_near(row[width / 2 - 8], light));
-                let right = light + BRIGHTER;
-                assert!(is_near(row[width / 2 + 8], right) && is_near(row[width - 8], right));
+                for x in [8, width / 2 - 8] {
+                    check(row[x], light, x, y, at);
+                }
+                for x in [width / 2 + 8, width - 8] {
+                    check(row[x], light + BRIGHTER, x, y, at);
+                }
             }
-            for pair in picture[width * height..].chunks(2) {
-                assert!(is_near(pair[0], COLOR[0]) && is_near(pair[1], COLOR[1]));
+            for (i, pair) in picture[width * height..].chunks(2).enumerate() {
+                let (x, y) = (i * 2 % width, i * 2 / width * 2);
+                check(pair[0], COLOR[0], x, y, at);
+                check(pair[1], COLOR[1], x, y, at);
             }
             pictures.push((at, light));
             Ok(())
@@ -221,6 +240,7 @@ mod tests {
         .unwrap()
         .is_some()
         {}
+        println!("{size:?}: the last pixels are off by up to {worst}");
         while read(&reader, Track::Sound, &all, |sample, _, part| {
             heard.extend(heard_in(&reader.sound(sample)?, part).iter().step_by(2));
             Ok(())

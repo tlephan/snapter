@@ -27,7 +27,7 @@ use objc2_foundation::{
 use crate::error::{AppError, AppResult};
 use crate::record::clock::{Time, SECOND};
 
-pub use super::screen::{check_allowed as check, screen_of};
+pub use super::screen::{check_allowed as check, screens_of};
 pub use bar::run as show_bar;
 pub use frames::Screen;
 pub use media::{Reader, Sample, Track, Writer};

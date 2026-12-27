@@ -4,14 +4,12 @@
 //! Windows and menus may only be touched on the main thread, which is the app's. What is asked for
 //! on another one is handed over, and that thread waits for the answer.
 
-// The crate allows unused code on macOS, for what is shared and has no use here yet. Not here.
-#![warn(dead_code)]
-
 pub mod agent;
 pub mod clipboard;
 mod menu;
 pub mod overlay;
 mod paint;
+mod quit;
 pub mod record;
 pub mod recycle;
 pub mod save_dialog;
@@ -21,7 +19,9 @@ pub mod shortcuts;
 use std::time::Duration;
 
 use objc2_app_kit::{NSWindow, NSWindowAnimationBehavior};
-use tauri::{AppHandle, Runtime, WebviewWindow};
+use tauri::{AppHandle, Runtime, WebviewWindow, Wry};
+
+pub use quit::answer as answer_quit;
 
 /// Whether a click on the tray icon opens its menu, instead of the window.
 pub const TRAY_OPENS_MENU: bool = true;
@@ -32,7 +32,14 @@ pub const KEYBOARD_SETTINGS: &str = "x-apple.systempreferences:com.apple.prefere
 
 /// What the system needs once the app is set up.
 pub fn set_up(app: &AppHandle) -> tauri::Result<()> {
+    quit::watch(app);
     menu::set(app)
+}
+
+/// An app that starts without its window must not become the active one: the keyboard would go to
+/// it, and what the user types would be lost.
+pub fn start_quietly(app: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    app.activate_ignoring_other_apps(false)
 }
 
 /// Every thread sees the same coordinates here.

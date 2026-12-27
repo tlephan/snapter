@@ -13,6 +13,7 @@ const MAC_WORDS: readonly (readonly [string, string])[] = [
   ["Quit from the tray icon", "Quit from the icon in the menu bar"],
   ["Start with Windows", "Open at login"],
   ["Opens quietly in the tray when you sign in", "Opens quietly in the menu bar"],
+  ["Terminals that are open now find snapter-cli", "Snapter adds a line for snapter-cli to ~/.zprofile. Terminals that are open now find it"],
 ];
 
 /** A text of the window in the words of this system. */
@@ -24,7 +25,7 @@ export function local(text: string): string {
 /** Whether the key for commands is held: Ctrl, or Command on a Mac. */
 export const isCommand = (e: { ctrlKey: boolean; metaKey: boolean }): boolean => (onMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey);
 
-/** Puts the page in the words of this system, and hides what it can't do (`.windows-only`). */
+/** Puts the page in the words of this system, and hides what is only about Windows (`.windows-only`). */
 export function adapt(root: HTMLElement = document.documentElement): void {
   if (!onMac()) return;
   root.dataset.os = "mac";

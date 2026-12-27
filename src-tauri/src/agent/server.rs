@@ -1,7 +1,6 @@
 //! The app's side: answers the requests that come in through the pipe.
 
 use std::collections::HashMap;
-use std::fs::File;
 use std::io::{self, BufReader, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
@@ -10,12 +9,14 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use super::{pipe, receive, send, user_path, Listed, Picture, Refusal, Reply, Request};
+use super::{receive, send, Listed, Picture, Refusal, Reply, Request};
 use super::{FIT, MAX_LIST};
 use crate::capture;
 use crate::error::{AppError, AppResult};
 use crate::library::CaptureInfo;
 use crate::pixels::Pixels;
+use crate::platform::agent::pipe::{self, Pipe};
+use crate::platform::agent::{user_path, APP_ICON};
 use crate::AppState;
 
 /// Asks the page for a finished picture. It answers with the command `drawn` or `not_drawn`.
@@ -75,17 +76,17 @@ pub fn update_path(on: bool) {
     }
 }
 
-fn serve(client: &File, answer: impl FnOnce(Request) -> Result<Answer, Refusal>) -> io::Result<()> {
+fn serve(client: &Pipe, answer: impl FnOnce(Request) -> Result<Answer, Refusal>) -> io::Result<()> {
     let (reply, png) = match receive::<Request>(&mut BufReader::new(client)) {
         Ok(request) => match answer(request) {
             Ok(answer) => answer,
             Err(refusal) => (Reply::Refused(refusal), Vec::new()),
         },
         Err(err) if err.kind() == io::ErrorKind::InvalidData => (
-            Reply::Refused(Refusal::failed(
-                "Snapter doesn't know this request. If it was just updated, quit it from its \
-                 tray icon and try again.",
-            )),
+            Reply::Refused(Refusal::failed(format!(
+                "Snapter doesn't know this request. If it was just updated, quit it from \
+                 {APP_ICON} and try again."
+            ))),
             Vec::new(),
         ),
         Err(err) => return Err(err),
@@ -93,8 +94,7 @@ fn serve(client: &File, answer: impl FnOnce(Request) -> Result<Answer, Refusal>)
     let mut to = client;
     send(&mut to, &reply)?;
     to.write_all(&png)?;
-    // Until it is read. What is still in the pipe when it closes may get lost.
-    client.sync_all()
+    pipe::wait_until_read(client)
 }
 
 type Answer = (Reply, Vec<u8>);

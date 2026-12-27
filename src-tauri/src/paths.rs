@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 /// The variable that sets the data folder.
-const HOME_ENV_OVERRIDE: &str = "SNAPTER_HOME";
+pub const HOME_ENV_OVERRIDE: &str = "SNAPTER_HOME";
 const DATA_DIR_NAME: &str = ".snapter";
 /// How the names of files start that [`write_atomic`] hasn't finished. They end with `.tmp`.
 const UNFINISHED: &str = ".snapter-";
@@ -66,15 +66,28 @@ fn data_root_in(env_override: Option<OsString>, home: Option<PathBuf>) -> io::Re
         .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "no home folder"))
 }
 
-fn home_dir() -> Option<PathBuf> {
+pub fn home_dir() -> Option<PathBuf> {
     std::env::home_dir().filter(|h| !h.as_os_str().is_empty())
 }
 
 /// Replaces a file in one step: readers see the old contents or the new, never half of them,
 /// and a crash or power cut in between leaves the old file.
 pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    write_atomic_as(path, contents, None)
+}
+
+/// The same for a file that others may not be allowed to read: it has these `permissions` before
+/// there is anything in it.
+pub fn write_atomic_as(
+    path: &Path,
+    contents: &[u8],
+    permissions: Option<fs::Permissions>,
+) -> io::Result<()> {
     let (tmp, file) = create_beside(path)?;
-    let result = fill(file, contents).and_then(|()| rename_patiently(&tmp, path));
+    let result = permissions
+        .map_or(Ok(()), |permissions| file.set_permissions(permissions))
+        .and_then(|()| fill(file, contents))
+        .and_then(|()| rename_patiently(&tmp, path));
     if result.is_err() {
         // Also when the disk is full: a save is tried again every few seconds.
         let _ = fs::remove_file(&tmp);

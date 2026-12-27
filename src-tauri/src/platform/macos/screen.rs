@@ -165,43 +165,62 @@ fn pointer(unit: i32) -> Point {
     to_point(CGEvent::location(now.as_deref()), unit)
 }
 
-/// The screen with most of `area` on it, and how wide a point is.
-fn screen_with(area: Rect) -> Option<(Screen, i32)> {
-    let screens = screens();
-    let unit = unit_of(&screens);
-    let shared = |s: &Screen| {
-        let r = to_units(s.points, unit).intersect(&area);
-        i64::from(r.width) * i64::from(r.height)
-    };
-    let screen = screens.iter().copied().max_by_key(shared)?;
-    Some((screen, unit))
+/// Where the recording of a place can be, and how wide a pixel is there: on the screens that it is
+/// on. If they are of different kinds, the pixels are those of the sharpest, as in a capture.
+pub fn screens_of(picked: Rect) -> (Rect, i32) {
+    around_picked(&screens(), picked)
 }
 
-/// Where the recording of a place can be, and how wide a pixel is there. macOS hands over the
-/// pictures of one screen at a time, so it is the one with most of it.
-pub fn screen_of(picked: Rect) -> (Rect, i32) {
-    screen_with(picked).map_or((Rect::default(), 1), |(screen, unit)| {
-        (to_units(screen.points, unit), (unit / screen.scale).max(1))
-    })
+fn around_picked(screens: &[Screen], picked: Rect) -> (Rect, i32) {
+    let unit = unit_of(screens);
+    let on = |s: &&Screen| !to_units(s.points, unit).intersect(&picked).is_empty();
+    let on: Vec<&Screen> = screens.iter().filter(on).collect();
+    let around = on.iter().fold(Rect::default(), |all, s| {
+        all.union(&to_units(s.points, unit))
+    });
+    let step = on.iter().map(|s| (unit / s.scale).max(1)).min();
+    (around, step.unwrap_or(1))
 }
 
-/// A part of a screen: which one, and where on it, in points from its top left corner.
+/// A part of a screen.
 #[derive(Debug, Clone, Copy)]
 pub struct Place {
     screen: CGDirectDisplayID,
+    /// In points, from the top left corner of the screen.
     pub part: CGRect,
+    /// The same in the coordinates of all screens.
+    pub rect: Rect,
 }
 
-pub fn place_of(area: Rect) -> AppResult<Place> {
-    let (screen, unit) = screen_with(area).ok_or_else(no_screen)?;
-    Ok(part_of(&screen, unit, area))
+/// The parts that `area` has on each screen: macOS hands over the pictures of one at a time.
+pub fn places_of(area: Rect) -> AppResult<Vec<Place>> {
+    let places = parts_of(&screens(), area);
+    if places.is_empty() {
+        return Err(no_screen());
+    }
+    Ok(places)
 }
 
+fn parts_of(screens: &[Screen], area: Rect) -> Vec<Place> {
+    let unit = unit_of(screens);
+    let mut places: Vec<Place> = Vec::new();
+    for screen in screens {
+        let rect = to_units(screen.points, unit).intersect(&area);
+        // Two screens can show the same.
+        if !rect.is_empty() && places.iter().all(|other| other.rect != rect) {
+            places.push(part_of(screen, unit, rect));
+        }
+    }
+    places
+}
+
+/// `area` is on this screen.
 fn part_of(screen: &Screen, unit: i32, area: Rect) -> Place {
     let points = |units: i32| f64::from(units) / f64::from(unit);
     let corner = screen.points.origin;
     Place {
         screen: screen.id,
+        rect: area,
         part: CGRect::new(
             CGPoint::new(points(area.x) - corner.x, points(area.y) - corner.y),
             CGSize::new(points(area.width), points(area.height)),
@@ -620,7 +639,7 @@ pub mod tests {
         let [sharp, plain] = two_screens();
         let part = |screen: &Screen, area| {
             let place = part_of(screen, 2, area);
-            assert_eq!(place.screen, screen.id);
+            assert_eq!((place.screen, place.rect), (screen.id, area));
             place.part
         };
         assert_eq!(
@@ -631,6 +650,41 @@ pub mod tests {
             part(&plain, Rect::new(84, 12, 40, 20)),
             rect(2.0, 1.0, 20.0, 10.0)
         );
+    }
+
+    #[test]
+    fn an_area_can_be_recorded_on_all_the_screens_it_is_on() {
+        let screens = two_screens();
+        let (sharp, plain) = (Rect::new(0, 0, 80, 60), Rect::new(80, 10, 100, 40));
+        let on = |area| around_picked(&screens, area);
+        assert_eq!(on(Rect::new(10, 10, 20, 20)), (sharp, 1));
+        assert_eq!(on(Rect::new(90, 20, 20, 20)), (plain, 2));
+        let across = Rect::new(70, 0, 30, 60);
+        assert_eq!(on(across), (Rect::new(0, 0, 180, 60), 1));
+        assert_eq!(on(Rect::new(500, 0, 20, 20)), (Rect::default(), 1));
+
+        let parts = |area| -> Vec<_> {
+            let places = parts_of(&screens, area);
+            places.iter().map(|p| (p.screen, p.rect)).collect()
+        };
+        assert_eq!(
+            parts(across),
+            [
+                (1, Rect::new(70, 0, 10, 60)),
+                (2, Rect::new(80, 10, 20, 40))
+            ]
+        );
+        assert_eq!(parts(plain), [(2, plain)]);
+        assert_eq!(parts(Rect::new(500, 0, 20, 20)), []);
+        // A screen that shows the same as another one.
+        let mirrored = [
+            screens[0],
+            Screen {
+                id: 7,
+                ..screens[0]
+            },
+        ];
+        assert_eq!(parts_of(&mirrored, sharp).len(), 1);
     }
 
     #[test]

@@ -5,7 +5,8 @@
 //! - `recorder`  the loop that looks at the screen and writes the file
 //! - `sound`     what the computer plays and the microphone hears, put in its place and mixed
 //! - `video`     which part of the screens is recorded, and what the video is like (pure)
-//! - `nv12`      the pictures as an encoder takes them (pure)
+//! - `nv12`      the pictures as an encoder takes them (pure). macOS makes them itself, and only its
+//!   tests use this, to compare
 //! - `clock`     the time without the pauses (pure)
 //! - `export`    a recording without what was cut out
 //!
@@ -15,6 +16,7 @@
 pub mod bar;
 pub mod clock;
 mod export;
+#[cfg(any(windows, test))]
 pub mod nv12;
 pub mod recorder;
 pub mod sound;
@@ -123,7 +125,7 @@ fn run(app: &AppHandle, from: Origin) -> AppResult<()> {
     };
     let picked = capture::pick_for_recording().inspect_err(|_| show_again())?;
     let area = picked.and_then(|(picked, title)| {
-        let (within, step) = system::screen_of(picked);
+        let (within, step) = system::screens_of(picked);
         Area::of(picked, within, step).map(|area| (area, title))
     });
     let Some((area, title)) = area else {

@@ -6,7 +6,7 @@
 //!   - `look`       what the overlay shows, and where (pure logic)
 //! - `platform`     what differs between Windows and macOS: the screens, the overlay to pick an area
 //!   on, the pictures, sound and files of a recording, the clipboard, the Recycle Bin, the "Save as"
-//!   dialog and the default shortcuts
+//!   dialog, the default shortcuts, and how AI agents reach the app
 //! - `record`       records an area as a video, with sound
 //! - `pixels`       an image in memory: PNG, JPEG, clipboard bitmap, previews
 //! - `library`      the captures on disk, one folder each
@@ -18,16 +18,11 @@
 //! - `shortcuts`    system-wide shortcuts that start a capture
 //! - `commands`     the IPC surface used by the UI
 //! - `cli`          command-line options
-//! - `agent`        gives captures to AI agents, through the program `snapter-cli` (Windows only so
-//!   far)
-
-// Some of what is shared is only used on Windows, or by AI agents, which aren't on macOS yet.
-#![cfg_attr(target_os = "macos", allow(dead_code))]
+//! - `agent`        gives captures to AI agents, through the program `snapter-cli`
 
 #[cfg(not(any(windows, target_os = "macos")))]
 compile_error!("Snapter runs on Windows and macOS. Another system needs a module in src/platform.");
 
-#[cfg(windows)]
 mod agent;
 mod capture;
 mod cli;
@@ -61,8 +56,6 @@ use crate::error::AppResult;
 use crate::library::Library;
 use crate::paths::AppPaths;
 use crate::pixels::Pixels;
-#[cfg(target_os = "macos")]
-use crate::platform::agent;
 
 pub const MAIN_WINDOW: &str = "main";
 /// Port of the Vite dev server (`build.devUrl` in tauri.conf.json).
@@ -278,6 +271,11 @@ pub fn run_cli() -> std::process::ExitCode {
     agent::program::run()
 }
 
+/// Whether the app starts without its window.
+fn starts_hidden(command: cli::Command) -> bool {
+    command != cli::Command::Open { minimized: false }
+}
+
 /// Does what a command line asks of the app while it is running.
 fn obey(app: &AppHandle, command: cli::Command) {
     match command {
@@ -298,7 +296,11 @@ fn run_app(command: cli::Command) {
     };
     install_panic_hook();
 
-    let app = tauri::Builder::default()
+    let mut builder = tauri::Builder::default();
+    if starts_hidden(command) {
+        builder = platform::start_quietly(builder);
+    }
+    let app = builder
         // Must be registered first: a second launch hands its command line to the running
         // instance and ends.
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -389,7 +391,7 @@ fn setup(
         app.package_info().version,
         paths.root.display()
     );
-    let start_hidden = command != cli::Command::Open { minimized: false };
+    let start_hidden = starts_hidden(command);
     let config = ConfigStore::load(paths.config.clone());
 
     // The system is the source of truth for "launch at startup": the registry on Windows.

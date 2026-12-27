@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on this repository.
 
-Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows and macOS. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos; ScreenCaptureKit, AVFoundation and AppKit on macOS) and a framework-free TypeScript editor built with Vite. macOS gets its features one after the other: it has nothing for AI agents yet. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
+Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows and macOS. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos; ScreenCaptureKit, AVFoundation and AppKit on macOS) and a framework-free TypeScript editor built with Vite. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
 
 ## Commands
 
@@ -50,11 +50,11 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 
 ## Invariants: don't break these
 
-- **What differs between the systems is in `platform/`,** with the same names in `windows/` and `macos/` (`platform/mod.rs` lists them), and in `src/platform.ts` for the page. No `#[cfg(windows)]` elsewhere for something that belongs there. `agent/` is Windows code until macOS has it.
+- **What differs between the systems is in `platform/`,** with the same names in `windows/` and `macos/` (`platform/mod.rs` lists them), and in `src/platform.ts` for the page. No `#[cfg(windows)]` elsewhere for something that belongs there.
 - **The key press comes first.** Nothing may delay the overlay, and the editor gets the pixels before anything is encoded or written. Don't move capture or picking into the page.
 - **`image.png` is written once**, and so are the pictures on a canvas (`picture-1.png` and so on). Edits live in `edits.json`. Don't bake them into the image. A picture's file stays when it is removed from the canvas: undo needs it. A recorded video is written once, too; cuts are edits.
 - **Older `edits.json` files must open.** Unknown or broken items are left out, not fatal.
-- **No data loss.** Every edit goes through `Saver`. Quitting goes through `tray::request_quit`, which asks the page to save; writes in Rust are counted in `Writes`, so exiting waits for them. Files that get replaced use `paths::write_atomic`.
+- **No data loss.** Every edit goes through `Saver`. Quitting goes through `tray::request_quit`, which asks the page to save, also when macOS asks for it (`platform/macos/quit.rs`); writes in Rust are counted in `Writes`, so exiting waits for them. Files that get replaced use `paths::write_atomic`.
 - **The overlay must always be able to close.** It covers every screen: `Esc`, losing focus and a change of the screens all end it. Don't let it wait for anything else.
 - **A recording is never lost, and never a surprise.** Quitting and shutting down complete the file first. The microphone is off until the user turns it on. The bar, the frame and the countdown stay out of the picture, and the bar doesn't take the keyboard while it records.
 - **Physical pixels** everywhere in `capture/` and `record/` (on macOS those of the sharpest screen, see `platform/macos/screen.rs`). Their threads set their own DPI awareness.

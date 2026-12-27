@@ -25,7 +25,7 @@ use objc2_core_media::{
 use objc2_foundation::{NSBundle, NSString};
 use objc2_screen_capture_kit::{SCStreamConfiguration, SCStreamOutputType};
 
-use super::super::screen::{filter_for, place_of, screen_under_pointer};
+use super::super::screen::{filter_for, places_of, screen_under_pointer};
 use super::media::{samples, Samples};
 use super::stream::{End, Stream};
 use super::{failure, from_media, to_media};
@@ -96,7 +96,7 @@ impl Device {
 
 /// A stream without its pictures. macOS mixes what all programs play, whichever screen it is for.
 fn computer(hear: impl Fn(Time, Vec<Frame>) + Send + Sync + 'static) -> AppResult<Stream> {
-    let filter = filter_for(&place_of(screen_under_pointer())?)?;
+    let filter = filter_for(&places_of(screen_under_pointer())?[0])?;
     // SAFETY: plain calls.
     let config = unsafe {
         let config = SCStreamConfiguration::new();

@@ -39,7 +39,7 @@ pub fn now() -> Time {
 
 /// Where the recording of a place can be, and how wide a pixel is there: on all screens, whose
 /// pixels are what is counted in.
-pub fn screen_of(_picked: Rect) -> (Rect, i32) {
+pub fn screens_of(_picked: Rect) -> (Rect, i32) {
     (all_screens(), 1)
 }
 

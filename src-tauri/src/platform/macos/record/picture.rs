@@ -4,12 +4,17 @@ use std::ptr::NonNull;
 
 use objc2_core_foundation::CFRetained;
 use objc2_core_video::{
-    CVPixelBuffer, CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane,
-    CVPixelBufferGetHeight, CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidth,
-    CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVPixelBuffer, CVPixelBufferCreate,
+    CVPixelBufferGetBaseAddressOfPlane, CVPixelBufferGetBytesPerRowOfPlane, CVPixelBufferGetHeight,
+    CVPixelBufferGetHeightOfPlane, CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress,
+    CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
 };
 
+use crate::error::{AppError, AppResult};
 use crate::pixels::Pixels;
+
+/// Black, as brightness and as color.
+const BLACK: (u8, u8) = (16, 128);
 
 /// Brightness for each pixel, and color for four of them (`record/nv12.rs`).
 #[derive(Clone)]
@@ -24,12 +29,83 @@ impl From<CFRetained<CVPixelBuffer>> for Picture {
     }
 }
 
+/// The bytes of a plane, and how many there are from one row to the next.
+type Plane<'a> = (&'a [u8], usize);
+type PlaneMut<'a> = (&'a mut [u8], usize);
+
 impl Picture {
-    pub fn image(&self) -> Pixels {
-        let size = (
+    pub fn size(&self) -> (u32, u32) {
+        (
             CVPixelBufferGetWidth(&self.0) as u32,
             CVPixelBufferGetHeight(&self.0) as u32,
-        );
+        )
+    }
+
+    /// A picture of this size with others in it, each at its place. Those are even, and so are all
+    /// sizes, because color goes by two pixels. Where there is none, it is black.
+    pub fn put_together(size: (u32, u32), parts: &[(&Picture, (u32, u32))]) -> AppResult<Self> {
+        let whole = Self::make(size, |(light, light_row), (color, color_row)| {
+            light.fill(BLACK.0);
+            color.fill(BLACK.1);
+            for (part, (x, y)) in parts {
+                let (width, height) = part.size();
+                let width = width.min(size.0.saturating_sub(*x)) as usize;
+                let height = height.min(size.1.saturating_sub(*y)) as usize;
+                let (x, y) = (*x as usize, *y as usize);
+                part.with_planes(|from_light, from_color| {
+                    let at = y * light_row + x;
+                    copy_rows(from_light, (&mut light[at..], light_row), width, height);
+                    let at = y / 2 * color_row + x;
+                    copy_rows(from_color, (&mut color[at..], color_row), width, height / 2);
+                });
+            }
+        })?;
+        // Which colors those numbers are.
+        if let Some((part, _)) = parts.first() {
+            part.0.propagate_attachments(&whole.0);
+        }
+        Ok(whole)
+    }
+
+    /// A new picture. `fill` gets its brightness and its color.
+    fn make(size: (u32, u32), fill: impl FnOnce(PlaneMut, PlaneMut)) -> AppResult<Self> {
+        let failed = || AppError::Unavailable("There is no memory for a picture.".into());
+        let mut buffer = std::ptr::null_mut();
+        // SAFETY: the pointer is a local. What it points to afterwards is ours.
+        let buffer = unsafe {
+            CVPixelBufferCreate(
+                None,
+                size.0 as usize,
+                size.1 as usize,
+                kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                None,
+                NonNull::from(&mut buffer),
+            );
+            CFRetained::from_raw(NonNull::new(buffer).ok_or_else(failed)?)
+        };
+        let flags = CVPixelBufferLockFlags(0);
+        // SAFETY: nobody else has the picture yet. It is locked and unlocked with the same flags. In
+        // between, the planes stay where they are, apart from each other and with as many rows as
+        // they say.
+        let filled = unsafe {
+            if CVPixelBufferLockBaseAddress(&buffer, flags) != 0 {
+                return Err(failed());
+            }
+            let plane = |index| {
+                let (start, row, rows) = plane_of(&buffer, index)?;
+                Some((std::slice::from_raw_parts_mut(start, row * rows), row))
+            };
+            let filled = plane(0)
+                .zip(plane(1))
+                .map(|(light, color)| fill(light, color));
+            CVPixelBufferUnlockBaseAddress(&buffer, flags);
+            filled
+        };
+        filled.map(|()| Self(buffer)).ok_or_else(failed)
+    }
+
+    pub fn image(&self) -> Pixels {
+        let size = self.size();
         self.with_planes(|light, color| to_pixels(light, color, size))
             .unwrap_or_else(|| Pixels {
                 width: size.0,
@@ -38,9 +114,8 @@ impl Picture {
             })
     }
 
-    /// `f` gets the brightness and the color: each with its bytes, and how many there are from one
-    /// row to the next. None: they can't be had.
-    fn with_planes<T>(&self, f: impl FnOnce((&[u8], usize), (&[u8], usize)) -> T) -> Option<T> {
+    /// `f` gets the brightness and the color. None: they can't be had.
+    fn with_planes<T>(&self, f: impl FnOnce(Plane, Plane) -> T) -> Option<T> {
         let flags = CVPixelBufferLockFlags::ReadOnly;
         // SAFETY: locked and unlocked with the same flags. In between, the planes stay where they
         // are, with as many rows as they say.
@@ -49,10 +124,7 @@ impl Picture {
                 return None;
             }
             let plane = |index| {
-                let start = CVPixelBufferGetBaseAddressOfPlane(&self.0, index);
-                let row = CVPixelBufferGetBytesPerRowOfPlane(&self.0, index);
-                let rows = CVPixelBufferGetHeightOfPlane(&self.0, index);
-                let start = NonNull::new(start)?.cast::<u8>().as_ptr().cast_const();
+                let (start, row, rows) = plane_of(&self.0, index)?;
                 Some((std::slice::from_raw_parts(start, row * rows), row))
             };
             let result = plane(0).zip(plane(1)).map(|(light, color)| f(light, color));
@@ -62,11 +134,30 @@ impl Picture {
     }
 }
 
-/// The way back from `record/nv12.rs`: an image of a picture. `light` and `color` come with the bytes from one row to the
-/// next, which can be more than the picture is wide.
+/// Where a plane starts, how many bytes there are from one row to the next, and how many rows. The
+/// picture has to be locked.
+fn plane_of(buffer: &CVPixelBuffer, index: usize) -> Option<(*mut u8, usize, usize)> {
+    let start = NonNull::new(CVPixelBufferGetBaseAddressOfPlane(buffer, index))?;
+    Some((
+        start.cast().as_ptr(),
+        CVPixelBufferGetBytesPerRowOfPlane(buffer, index),
+        CVPixelBufferGetHeightOfPlane(buffer, index),
+    ))
+}
+
+/// The first `width` bytes of the first `rows` rows.
+fn copy_rows((from, from_row): Plane, (to, to_row): PlaneMut, width: usize, rows: usize) {
+    let pairs = from.chunks(from_row).zip(to.chunks_mut(to_row));
+    for (from, to) in pairs.take(rows) {
+        to[..width].copy_from_slice(&from[..width]);
+    }
+}
+
+/// The way back from `record/nv12.rs`: an image of a picture. There can be more bytes from one row
+/// to the next than the picture is wide.
 fn to_pixels(
-    (light, light_row): (&[u8], usize),
-    (color, color_row): (&[u8], usize),
+    (light, light_row): Plane,
+    (color, color_row): Plane,
     (width, height): (u32, u32),
 ) -> Pixels {
     let mut data = Vec::with_capacity(width as usize * height as usize * 4);
@@ -96,13 +187,11 @@ fn to_pixels(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::error::AppResult;
     use crate::record::nv12::{size_of_picture, Converter};
     use objc2_core_video::{
         kCVImageBufferColorPrimariesKey, kCVImageBufferColorPrimaries_ITU_R_709_2,
         kCVImageBufferTransferFunctionKey, kCVImageBufferTransferFunction_sRGB,
-        kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2,
-        kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange, CVAttachmentMode, CVPixelBufferCreate,
+        kCVImageBufferYCbCrMatrixKey, kCVImageBufferYCbCrMatrix_ITU_R_709_2, CVAttachmentMode,
     };
 
     impl Picture {
@@ -112,20 +201,13 @@ mod tests {
             let (width, height) = (size.0 as usize, size.1 as usize);
             let mut bytes = vec![0; size_of_picture(size.0, size.1)];
             fill(&mut bytes);
-            let mut buffer = std::ptr::null_mut();
-            let flags = CVPixelBufferLockFlags(0);
-            // SAFETY: the buffer is ours, and its planes have as many rows of that length.
+            let picture = Self::make(size, |light, color| {
+                let (from_light, from_color) = bytes.split_at(width * height);
+                copy_rows((from_light, width), light, width, height);
+                copy_rows((from_color, width), color, width, height / 2);
+            })?;
+            // SAFETY: names of constants, which are always there.
             unsafe {
-                let status = CVPixelBufferCreate(
-                    None,
-                    width,
-                    height,
-                    kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
-                    None,
-                    NonNull::from(&mut buffer),
-                );
-                assert_eq!(status, 0);
-                let buffer = CFRetained::from_raw(NonNull::new(buffer).unwrap());
                 // As those of the screen say.
                 for (key, value) in [
                     (
@@ -141,20 +223,11 @@ mod tests {
                         kCVImageBufferYCbCrMatrix_ITU_R_709_2,
                     ),
                 ] {
-                    buffer.set_attachment(key, value.as_ref(), CVAttachmentMode::ShouldPropagate);
+                    let mode = CVAttachmentMode::ShouldPropagate;
+                    picture.0.set_attachment(key, value.as_ref(), mode);
                 }
-                assert_eq!(CVPixelBufferLockBaseAddress(&buffer, flags), 0);
-                let (light, color) = bytes.split_at(width * height);
-                for (index, plane) in [light, color].into_iter().enumerate() {
-                    let start = CVPixelBufferGetBaseAddressOfPlane(&buffer, index).cast::<u8>();
-                    let row = CVPixelBufferGetBytesPerRowOfPlane(&buffer, index);
-                    for (y, from) in plane.chunks(width).enumerate() {
-                        start.add(y * row).copy_from(from.as_ptr(), from.len());
-                    }
-                }
-                CVPixelBufferUnlockBaseAddress(&buffer, flags);
-                Ok(Self(buffer))
             }
+            Ok(picture)
         }
 
         /// As it was given to `new`.
@@ -190,6 +263,43 @@ mod tests {
         let image = image.unwrap().image();
         assert_eq!((image.width, image.height), size);
         assert!(image.data.iter().all(|byte| *byte == 255), "white");
+    }
+
+    #[test]
+    fn pictures_are_put_together() {
+        // Each pixel of a part has the same number, and its color another one.
+        let part = |size: (u32, u32), light: u8| {
+            let pixels = (size.0 * size.1) as usize;
+            let fill = |to: &mut [u8]| {
+                to[..pixels].fill(light);
+                to[pixels..].fill(light + 100);
+            };
+            Picture::new(size, fill).unwrap()
+        };
+        let (left, right) = (part((2, 4), 20), part((4, 2), 30));
+        let whole = Picture::put_together((6, 4), &[(&left, (0, 0)), (&right, (2, 2))]).unwrap();
+        assert_eq!(whole.size(), (6, 4));
+        let light = [
+            [20, 20, 16, 16, 16, 16],
+            [20, 20, 16, 16, 16, 16],
+            [20, 20, 30, 30, 30, 30],
+            [20, 20, 30, 30, 30, 30],
+        ];
+        let color = [
+            [120, 120, 128, 128, 128, 128],
+            [120, 120, 130, 130, 130, 130],
+        ];
+        assert_eq!(
+            whole.bytes((6, 4)),
+            [light.concat(), color.concat()].concat()
+        );
+        // It says which colors it has, like its parts.
+        let about = whole.0.attachments(CVAttachmentMode::ShouldPropagate);
+        assert_eq!(about.unwrap().count(), 3);
+
+        // One that is larger than it should be doesn't leave the picture.
+        let whole = Picture::put_together((4, 2), &[(&right, (2, 0))]).unwrap();
+        assert_eq!(whole.bytes((4, 2))[..8], [16, 16, 30, 30, 16, 16, 30, 30]);
     }
 
     #[test]
