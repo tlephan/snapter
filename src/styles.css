@@ -910,8 +910,8 @@ input[type="range"] {
 .captures-left .strip:not(.expanded) .shots {
   grid-area: 2 / 1;
   flex-direction: column;
-  width: 144px;
-  padding: 8px 4px 8px 10px;
+  width: 120px;
+  padding: 8px 2px 8px 8px;
   border-right: 1px solid var(--border);
   overflow: hidden auto;
   scrollbar-gutter: stable;
@@ -920,7 +920,7 @@ input[type="range"] {
   width: auto;
 }
 .captures-left .strip:not(.expanded) .shot-open img {
-  height: 74px;
+  height: 62px;
 }
 .captures-left #btn-row .icon {
   transform: rotate(90deg);
