@@ -33,7 +33,6 @@ export interface Settings {
   recordPointer: boolean;
   showCaptures: boolean;
   capturesPosition: "bottom" | "left";
-  showGrid: boolean;
   closeToTray: boolean;
   launchAtStartup: boolean;
   /** Move captures older than 60 days to the Recycle Bin. */

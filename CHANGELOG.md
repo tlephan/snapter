@@ -7,7 +7,6 @@
 - **Quitting Snapter from the Dock, logging out and shutting down no longer lose the last edits on a Mac.** Your Mac waits until they are saved.
 - **Other users of your Mac can't open your captures any more.** macOS lets them look into a new folder unless an app closes it, and `~/.snapter` wasn't closed. The next start does that. The folder with the pictures for AI agents is closed, too. A folder you made yourself and named in `SNAPTER_HOME` stays as it is.
 - **Turning off *Let AI agents get your captures* also stops what an agent has already asked for.** Before, a request that was still waiting got its capture.
-- **Grid lines over the picture** help you line things up in the editor. They are never in what you copy or save. To turn them off, go to *Settings → Grid lines on the picture*.
 - The captures on the left take a bit less room, so there is more for the picture.
 
 ## 0.9.0 - 2026-12-25

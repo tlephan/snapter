@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./app";
 import type { Item } from "./model";
-import { VIEW, offscreen, openPage, settle, useMac, type Page } from "./test-page";
+import { VIEW, openPage, settle, useMac, type Page } from "./test-page";
 import type { CaptureInfo, Settings } from "./types";
 import { byId } from "./ui";
 
@@ -38,7 +38,6 @@ const settings: Settings = {
   recordPointer: true,
   showCaptures: true,
   capturesPosition: "bottom",
-  showGrid: true,
   closeToTray: true,
   launchAtStartup: false,
   autoDelete: true,
@@ -1043,28 +1042,6 @@ describe("the toolbar and the menus", () => {
     expect(scroll, "another setting leaves them where they are scrolled to").toHaveBeenCalledTimes(2);
     await choose("captures-position", "bottom");
     expect(state()).toEqual([false, false]);
-  });
-
-  it("show grid lines until the settings say otherwise, but never in a result", async () => {
-    on("save_settings", ({ settings }) => ({ settings, unavailableShortcuts: [], printScreenTaken: false }));
-    on("copy_image", () => null);
-    const page = openPage();
-    await start();
-    // Without them, nothing on the page or in a result fills this many boxes.
-    const lines = (calls: { name: string }[]) => calls.filter((c) => c.name === "rect").length;
-    page.canvas.calls.length = 0;
-    page.resized();
-    expect(lines(page.canvas.calls)).toBeGreaterThan(10);
-    await click("btn-copy");
-    expect(called("copy_image")).toHaveLength(1);
-    expect(offscreen.map((o) => lines(o.calls)).filter(Boolean)).toEqual([]);
-
-    byId("settings").querySelector<HTMLElement>('[data-setting="showGrid"]')!.click();
-    await settle();
-    page.canvas.calls.length = 0;
-    page.frame();
-    expect(page.canvas.of("drawImage"), "at once").toHaveLength(1);
-    expect(lines(page.canvas.calls), "only the edge of the picture").toBe(1);
   });
 
   it("go up and down the captures on the left, but not when all are shown", async () => {

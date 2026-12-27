@@ -44,8 +44,6 @@ pub struct Settings {
     pub show_captures: bool,
     /// "left" | "bottom"
     pub captures_position: String,
-    /// Show grid lines over the picture in the editor.
-    pub show_grid: bool,
     pub close_to_tray: bool,
     pub launch_at_startup: bool,
     /// Move captures to the Recycle Bin once they are old (`library::MAX_AGE_DAYS`).
@@ -73,7 +71,6 @@ impl Default for Settings {
             record_pointer: true,
             show_captures: true,
             captures_position: "left".into(),
-            show_grid: true,
             // The shortcuts work only while the app runs.
             close_to_tray: true,
             launch_at_startup: false,
@@ -225,7 +222,7 @@ mod tests {
         assert_eq!(c.settings.theme, "dark");
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
-        assert!(c.settings.auto_delete && c.settings.show_grid, "the same");
+        assert!(c.settings.auto_delete, "the same");
         assert_eq!(c.settings.captures_position, "left");
         assert!(!c.settings.agent_access, "the user has to turn it on");
         assert!(!c.settings.record_microphone, "and this, too");

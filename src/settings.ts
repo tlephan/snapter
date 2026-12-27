@@ -35,7 +35,6 @@ type Toggle =
   | "recordSound"
   | "recordMicrophone"
   | "recordPointer"
-  | "showGrid"
   | "closeToTray"
   | "launchAtStartup"
   | "autoDelete"

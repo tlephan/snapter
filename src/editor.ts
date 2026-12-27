@@ -83,8 +83,6 @@ const PAPER = "#ffffff";
 /** In CSS pixels. */
 const HANDLE = 5;
 const REACH = 9;
-/** Grid lines are at least this far apart. */
-const GRID = 48;
 
 const CURSORS: Partial<Record<HandleName, string>> = {
   nw: "nwse-resize",
@@ -115,7 +113,6 @@ export class Editor {
   /** The crop frame while the crop tool is on. */
   private cropping: Rect | null = null;
   private spaceDown = false;
-  private grid = false;
   private readonly view = new View();
   private readonly ctx: CanvasRenderingContext2D;
   private frameRequest = 0;
@@ -767,12 +764,6 @@ export class Editor {
     this.redraw();
   }
 
-  showGrid(on: boolean): void {
-    if (on === this.grid) return;
-    this.grid = on;
-    this.redraw();
-  }
-
   private resize(): void {
     const w = Math.round(this.canvas.clientWidth * devicePixelRatio);
     const h = Math.round(this.canvas.clientHeight * devicePixelRatio);
@@ -828,31 +819,9 @@ export class Editor {
     });
     ctx.restore();
 
-    // A crop has lines of its own.
-    if (this.grid && !this.cropping) this.drawGrid();
     if (this.cropping) this.drawCrop(this.cropping);
     else if (!this.typing && this.action?.kind !== "draw") this.drawSelection();
     if (this.action?.kind === "select") this.drawFrame(boxBetween(this.action.from, this.action.to));
-  }
-
-  /**
-   * Lines over the picture, to line things up by. Like the handles, they are only on the screen:
-   * results are drawn by `render.ts`, which has none.
-   */
-  private drawGrid(): void {
-    const { ctx, view } = this;
-    const { x, y, w, h } = view.frame;
-    const { xs, ys } = view.gridLines(GRID * devicePixelRatio);
-    const width = Math.max(1, Math.round(devicePixelRatio));
-    // A dark line and a light one beside it: one of them shows, whatever is below.
-    for (const [offset, color] of [[0, "rgba(0, 0, 0, 0.16)"], [width, "rgba(255, 255, 255, 0.16)"]] as const) {
-      ctx.beginPath();
-      for (const at of xs) ctx.rect(at + offset, y, width, h);
-      for (const at of ys) ctx.rect(x, at + offset, w, width);
-      ctx.fillStyle = color;
-      // All at once, or it would be stronger where they cross.
-      ctx.fill();
-    }
   }
 
   /** One item is changed by its handles; several are only moved together. */
