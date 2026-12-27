@@ -1,6 +1,6 @@
 //! What is on the screen around a recording: the bar with the buttons, a frame around the area, and
 //! the numbers that count down. Each is a panel, like the overlay's, that doesn't make Snapter the
-//! active app.
+//! active app. The frame has one for each screen that the area is on.
 //!
 //! They are left out of every picture of the screen, so they are not in the video, also when they
 //! are over the area. The bar only has the keyboard until the recording begins: the user is working
@@ -32,7 +32,7 @@ use objc2_foundation::{NSArray, NSNotification, NSNotificationCenter, NSString};
 use super::super::paint::{color, text, Rgb, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
 use super::super::screen::{from_frame, leave_out, monitors, to_frame};
 use super::sound::ask_for_microphone;
-use crate::capture::{Point, Rect};
+use crate::capture::{Monitor, Point, Rect};
 use crate::error::AppResult;
 use crate::record::bar::{
     self, monitor_of, Action, Buttons, Icon, Key, Look as _, Model, Phase, Tint, View, COUNT_TEXT,
@@ -126,23 +126,34 @@ struct Bar {
 #[derive(Clone)]
 struct Panels {
     bar: Retained<Panel>,
-    frame: Retained<Panel>,
+    frames: Vec<Retained<Panel>>,
     count: Retained<Panel>,
 }
 
+impl Panels {
+    /// From the bottom to the top.
+    fn all(&self) -> impl Iterator<Item = &Retained<Panel>> {
+        self.frames.iter().chain([&self.count, &self.bar])
+    }
+}
+
 fn open(mtm: MainThreadMarker, area: Rect, view: View, clicks: Sender<Action>) {
-    let (_, unit) = monitors();
+    let (monitors, unit) = monitors();
+    let look = Look { unit };
+    let frames = frames_on(area, &look, &monitors);
     let panels = Panels {
         bar: Panel::new(mtm, Kind::Bar),
-        frame: Panel::new(mtm, Kind::Frame),
+        frames: frames
+            .iter()
+            .map(|_| Panel::new(mtm, Kind::Frame))
+            .collect(),
         count: Panel::new(mtm, Kind::Count),
     };
-    let all = [&panels.bar, &panels.frame, &panels.count];
-    leave_out(all.map(|panel| panel.windowNumber() as u32).to_vec());
+    leave_out(panels.all().map(|p| p.windowNumber() as u32).collect());
     watch(&panels.bar);
     BAR.set(Some(Bar {
         area,
-        look: Look { unit },
+        look,
         buttons: Buttons::new(view),
         was_moved: false,
         hid_app: false,
@@ -152,7 +163,7 @@ fn open(mtm: MainThreadMarker, area: Rect, view: View, clicks: Sender<Action>) {
     arrange();
     // It takes no clicks, and is only seen while it counts.
     panels.count.setAlphaValue(0.0);
-    for panel in [&panels.frame, &panels.count, &panels.bar] {
+    for panel in panels.all() {
         panel.orderFrontRegardless();
     }
     panels.bar.makeKeyAndOrderFront(None);
@@ -195,16 +206,11 @@ fn close(mtm: MainThreadMarker) {
         return;
     };
     leave_out(Vec::new());
-    let Panels {
-        bar: main,
-        frame,
-        count,
-    } = bar.panels;
-    if let Some(view) = main.contentView() {
+    if let Some(view) = bar.panels.bar.contentView() {
         // SAFETY: the view was added in `watch`.
         unsafe { NSNotificationCenter::defaultCenter().removeObserver(&view) };
     }
-    for panel in [main, frame, count] {
+    for panel in bar.panels.all() {
         panel.orderOut(None);
     }
     if bar.hid_app {
@@ -242,26 +248,48 @@ fn arrange() {
         let moved = bar.was_moved.then_some(now);
         // The user may have put it on another screen.
         let monitor = monitor_of(moved.unwrap_or(bar.area), &monitors);
-        [
+        // In the middle of the area, but a window can't be on two screens.
+        let counted = bar.area.intersect(&monitor_of(bar.area, &monitors).rect);
+        (
             bar::place(size, bar.area, &monitor, moved, &bar.look),
-            bar.area.inflate(bar.look.px(FRAME)),
-            bar::place_count(bar.area, &bar.look),
-        ]
+            bar::place_count(counted, &bar.look),
+            frames_on(bar.area, &bar.look, &monitors),
+        )
     });
-    let Some(places) = places else {
+    let Some((bar, count, frames)) = places else {
         return;
     };
-    for (panel, place) in [&panels.bar, &panels.frame, &panels.count]
-        .into_iter()
-        .zip(places)
-    {
-        let frame = to_frame(place, unit);
-        if panel.frame() != frame {
-            panel.setFrame_display(frame, false);
-            panel.invalidateShadow();
+    put(&panels.bar, bar, unit);
+    put(&panels.count, count, unit);
+    // There may be fewer now, if a screen was unplugged.
+    let mut frames = frames.into_iter();
+    for panel in &panels.frames {
+        let place = frames.next();
+        panel.setAlphaValue(if place.is_some() { 1.0 } else { 0.0 });
+        if let Some(place) = place {
+            put(panel, place, unit);
         }
-        redraw(panel);
     }
+}
+
+/// The parts of the frame around `area`, one for each screen that has any of it.
+fn frames_on(area: Rect, look: &Look, monitors: &[Monitor]) -> Vec<Rect> {
+    let frame = whole_frame(area, look);
+    let parts = monitors.iter().map(|m| m.rect.intersect(&frame));
+    parts.filter(|part| !part.is_empty()).collect()
+}
+
+fn whole_frame(area: Rect, look: &Look) -> Rect {
+    area.inflate(look.px(FRAME))
+}
+
+fn put(panel: &Panel, place: Rect, unit: i32) {
+    let frame = to_frame(place, unit);
+    if panel.frame() != frame {
+        panel.setFrame_display(frame, false);
+        panel.invalidateShadow();
+    }
+    redraw(panel);
 }
 
 fn redraw(panel: &Panel) {
@@ -357,10 +385,15 @@ fn shade(tint: Tint) -> Rgb {
     }
 }
 
-fn draw(kind: Kind, all: CGRect) {
+/// `at` is where the window is on the screens, and `all` what there is to draw on.
+fn draw(kind: Kind, at: CGPoint, all: CGRect) {
     read(|bar| match kind {
         Kind::Bar => draw_bar(&bar.buttons, &bar.look, all),
-        Kind::Frame => fill_ring(all, 0.0, FRAME, ACCENT),
+        Kind::Frame => {
+            // Only the part that is on this screen can be seen.
+            let whole = to_frame(whole_frame(bar.area, &bar.look), bar.look.unit);
+            fill_ring(moved_by(whole, at), 0.0, FRAME, ACCENT);
+        }
         Kind::Count => {
             fill(all, CORNER, PANEL);
             fill_ring(all, CORNER, 2.0, ACCENT);
@@ -413,6 +446,12 @@ fn fill_ring(area: CGRect, corner: f64, width: f64, rgb: Rgb) {
     let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(inside, corner, corner);
     path.setLineWidth(width);
     path.stroke();
+}
+
+/// `r` as it is seen from `corner`.
+fn moved_by(r: CGRect, corner: CGPoint) -> CGRect {
+    let origin = CGPoint::new(r.origin.x - corner.x, r.origin.y - corner.y);
+    CGRect::new(origin, r.size)
 }
 
 /// Puts text in the middle of `area`.
@@ -557,7 +596,8 @@ define_class!(
     impl BarView {
         #[unsafe(method(drawRect:))]
         fn draw_rect(&self, _dirty: CGRect) {
-            draw(*self.ivars(), self.bounds());
+            let at = self.window().map_or(CGPoint::ZERO, |w| w.frame().origin);
+            draw(*self.ivars(), at, self.bounds());
         }
 
         #[unsafe(method(acceptsFirstResponder))]
@@ -741,6 +781,40 @@ mod tests {
             NSGraphicsContext::restoreGraphicsState_class();
             std::slice::from_raw_parts(image.bitmapData(), (width * height * 4) as usize).to_vec()
         }
+    }
+
+    #[test]
+    fn the_frame_goes_on_across_two_screens() {
+        let monitor = |rect| Monitor { rect, scale: 1.0 };
+        let monitors = [
+            monitor(Rect::new(0, 0, 100, 80)),
+            monitor(Rect::new(100, 20, 100, 80)),
+        ];
+        let look = Look { unit: 1 };
+        let edge = look.px(FRAME);
+        let on = |area| frames_on(area, &look, &monitors);
+        let alone = Rect::new(20, 30, 40, 20);
+        assert_eq!(on(alone), [alone.inflate(edge)]);
+        let area = Rect::new(80, 30, 60, 40);
+        let (left, right) = (20 + edge, 40 + edge);
+        let (top, height) = (30 - edge, 40 + 2 * edge);
+        assert_eq!(
+            on(area),
+            [
+                Rect::new(80 - edge, top, left, height),
+                Rect::new(100, top, right, height)
+            ]
+        );
+
+        // The left part has no edge on its right, where it goes on.
+        let whole = to_frame(whole_frame(area, &look), 1);
+        let part = to_frame(on(area)[0], 1);
+        let picture = drawn(left as isize, height as isize, |_| {
+            fill_ring(moved_by(whole, part.origin), 0.0, FRAME, ACCENT);
+        });
+        let is_drawn = |x: i32, y: i32| picture[(y * left + x) as usize * 4 + 3] > 0;
+        assert!(is_drawn(0, height / 2) && is_drawn(left / 2, 0) && is_drawn(left - 1, 0));
+        assert!(!is_drawn(left - 1, height / 2) && !is_drawn(left / 2, height / 2));
     }
 
     /// Everything that is drawn is on the bar, and different for each phase.

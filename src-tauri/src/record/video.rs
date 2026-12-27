@@ -30,7 +30,7 @@ pub struct Area {
 
 impl Area {
     /// What is recorded when the user picks `picked`: the part in `within`, and not too small. A
-    /// pixel there is `step` wide (`platform::record::screen_of`).
+    /// pixel there is `step` wide (`platform::record::screens_of`).
     pub fn of(picked: Rect, within: Rect, step: i32) -> Option<Self> {
         let r = picked.intersect(&within);
         if r.is_empty() {

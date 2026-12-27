@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Snapter records videos on the Mac, too:** an area, a window or the whole screen, with the sound the Mac plays, the microphone and the pointer. Cut out what doesn't belong, copy it or save it, all as on Windows. The shortcut is `Control+Shift+5`. If you had 0.9.0, set it yourself: *Settings → Shortcuts*. See *On a Mac* in the README for what macOS asks you to allow.
+- **Snapter records videos on the Mac, too:** an area, a window or the whole screen, with the sound the Mac plays, the microphone and the pointer. An area can be on several screens. Cut out what doesn't belong, copy it or save it, all as on Windows. The shortcut is `Control+Shift+5`. If you had 0.9.0, set it yourself: *Settings → Shortcuts*. See *On a Mac* in the README for what macOS asks you to allow.
 
 ## 0.9.0 - 2026-12-25
 

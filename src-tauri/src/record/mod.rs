@@ -123,7 +123,7 @@ fn run(app: &AppHandle, from: Origin) -> AppResult<()> {
     };
     let picked = capture::pick_for_recording().inspect_err(|_| show_again())?;
     let area = picked.and_then(|(picked, title)| {
-        let (within, step) = system::screen_of(picked);
+        let (within, step) = system::screens_of(picked);
         Area::of(picked, within, step).map(|area| (area, title))
     });
     let Some((area, title)) = area else {

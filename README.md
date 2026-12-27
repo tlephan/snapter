@@ -71,7 +71,7 @@ It needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>
 
 If you had Snapter 0.9.0, the shortcut for recordings is still off: set it in *Settings → Shortcuts*.
 
-A recording is of one screen. If you pick an area across two, it has the part on the screen with most of it. While it runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
+While a recording runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
 
 In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
 
