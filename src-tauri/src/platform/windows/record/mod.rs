@@ -109,7 +109,7 @@ pub mod tests {
     /// Which encoder Windows takes depends on the computer, so both have to do it right. The first
     /// one is what `Writer::create` gives.
     pub const WRITERS: [Create; 2] = [
-        |path, size| Writer::create(path, size, true, false),
+        |path, size| Writer::create(path, size, true),
         |path, size| Writer::start(path, size, true, false),
     ];
 }

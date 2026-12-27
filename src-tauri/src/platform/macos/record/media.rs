@@ -239,9 +239,7 @@ struct State {
 }
 
 impl Writer {
-    /// `live`: the pictures come in the time that they show. Otherwise they come as fast as the
-    /// encoder takes them.
-    pub fn create(path: &Path, size: (u32, u32), with_sound: bool, live: bool) -> AppResult<Self> {
+    pub fn create(path: &Path, size: (u32, u32), with_sound: bool) -> AppResult<Self> {
         // It doesn't write over another file.
         match std::fs::remove_file(path) {
             Err(err) if err.kind() != std::io::ErrorKind::NotFound => return Err(err.into()),
@@ -262,7 +260,10 @@ impl Writer {
                         media,
                         Some(settings),
                     );
-                    input.setExpectsMediaDataInRealTime(live);
+                    // Also for an export, which is faster than that. Otherwise it takes no more
+                    // pictures until it has the sound that goes with them, or the other way round.
+                    // Both come from one thread here, so it would wait forever.
+                    input.setExpectsMediaDataInRealTime(true);
                     input
                 };
 
@@ -788,6 +789,8 @@ fn track(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::recorder::wait_for_encoder;
+
     #[test]
     fn sound_has_no_gaps() {
         let mut seam = Seam::default();
@@ -808,19 +811,42 @@ mod tests {
     #[test]
     fn an_exception_is_an_error() {
         let path = std::env::temp_dir().join(format!("snapter-throws-{}.mp4", std::process::id()));
-        let writer = Writer::create(&path, (320, 208), true, true).unwrap();
+        let writer = Writer::create(&path, (320, 208), true).unwrap();
         let result = guarded(NOT_WRITTEN, || {
-            // SAFETY: that isn't allowed twice, which macOS tells with an exception.
-            unsafe {
-                writer.pictures.markAsFinished();
-                writer.pictures.markAsFinished();
-                writer.file.startSessionAtSourceTime(kCMTimeZero);
-            }
+            // SAFETY: it's too late for that, which macOS tells with an exception.
+            unsafe { writer.file.addInput(&writer.pictures) };
             Ok(())
         });
         assert!(result.is_err());
         drop(writer);
         assert!(!path.exists(), "an unfinished file goes");
+    }
+
+    /// The sound of a recording comes later than the pictures. The encoder must not wait for it.
+    #[test]
+    fn pictures_do_not_wait_for_their_sound() {
+        const SECONDS: i64 = 30;
+        const LATE: i64 = 15;
+        let path = std::env::temp_dir().join(format!("snapter-late-{}.mp4", std::process::id()));
+        let size = (320, 208);
+        let writer = Writer::create(&path, size, true).unwrap();
+        let picture = Picture::new(size, |to| to.fill(120)).unwrap();
+        let frames = RATE / 30;
+        for number in 0..SECONDS * 30 + LATE {
+            let at = |number| number * SECOND / 30;
+            if number < SECONDS * 30 {
+                wait_for_encoder(&writer).unwrap();
+                writer
+                    .write_picture(&picture, at(number), SECOND / 30)
+                    .unwrap();
+            }
+            if number >= LATE {
+                let samples = vec![0; frames as usize * 2];
+                writer.write_sound(&samples, at(number - LATE)).unwrap();
+            }
+        }
+        writer.finish().unwrap();
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

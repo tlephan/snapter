@@ -44,7 +44,7 @@ pub fn export(
             .spawn(|| {
                 let _thread = Thread::set_up()?;
                 let reader = Reader::open(from, size)?;
-                let writer = Writer::create(to, size, reader.has_sound, false)?;
+                let writer = Writer::create(to, size, reader.has_sound)?;
                 write_parts(&reader, writer, keep, progress)
             })
             .join()
@@ -148,9 +148,11 @@ mod tests {
         (1000 + at / (SECOND / 4000)) as i16
     }
 
-    /// Four seconds that get brighter and louder all the time.
+    /// Four seconds that get brighter and louder all the time. The sound of a picture comes later, as
+    /// it does in a recording.
     fn write_sample(writer: Writer, size: (u32, u32)) {
         let (width, height) = (size.0 as usize, size.1 as usize);
+        let late = sound::DELAY * 30 / SECOND + 1;
         for number in 0..120 {
             let at = number * SECOND / 30;
             let picture = Picture::new(size, |to| {
@@ -168,17 +170,27 @@ mod tests {
             writer
                 .write_picture(&picture.unwrap(), at, SECOND / 30)
                 .unwrap();
-            // A tone, so the encoder keeps it.
-            let from = sound::to_frames(at);
-            let pcm: Vec<i16> = (from..from + RATE / 30)
-                .flat_map(|i| {
-                    let wave = (i as f64 * 440.0 * std::f64::consts::TAU / RATE as f64).sin();
-                    [(wave * f64::from(loud(sound::to_time(i)))) as i16; 2]
-                })
-                .collect();
-            writer.write_sound(&pcm, at).unwrap();
+            if number >= late {
+                write_tone(&writer, number - late);
+            }
+        }
+        for number in 120 - late..120 {
+            write_tone(&writer, number);
         }
         writer.finish().unwrap();
+    }
+
+    /// The sound of a picture. A tone, so the encoder keeps it.
+    fn write_tone(writer: &Writer, number: i64) {
+        let at = number * SECOND / 30;
+        let from = sound::to_frames(at);
+        let pcm: Vec<i16> = (from..from + RATE / 30)
+            .flat_map(|i| {
+                let wave = (i as f64 * 440.0 * std::f64::consts::TAU / RATE as f64).sin();
+                [(wave * f64::from(loud(sound::to_time(i)))) as i16; 2]
+            })
+            .collect();
+        writer.write_sound(&pcm, at).unwrap();
     }
 
     /// When each picture shows and how bright its left half is, and all samples of the left side.

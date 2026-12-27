@@ -97,7 +97,7 @@ pub fn record(
     let size = area.video();
     let mut recorder = Recorder {
         screen: Screen::new(area, size, options.pointer)?,
-        writer: Writer::create(path, size, !mixer.sources.is_empty(), true)?,
+        writer: Writer::create(path, size, !mixer.sources.is_empty())?,
         mixer,
         clock: Clock::default(),
         picture: None,

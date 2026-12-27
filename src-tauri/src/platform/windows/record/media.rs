@@ -272,8 +272,7 @@ pub struct Writer {
 }
 
 impl Writer {
-    /// `_live`, whether the pictures come in the time they show, makes no difference to Windows.
-    pub fn create(path: &Path, size: (u32, u32), with_sound: bool, _live: bool) -> AppResult<Self> {
+    pub fn create(path: &Path, size: (u32, u32), with_sound: bool) -> AppResult<Self> {
         match Self::start(path, size, with_sound, true) {
             Err(err) => {
                 // Not every graphics driver takes every size.

@@ -138,12 +138,8 @@ pub mod tests {
 
     type Create = fn(&Path, (u32, u32)) -> AppResult<Writer>;
 
-    /// Both ways to write one: as fast as it goes, which is the one an export uses, and while it is
-    /// recorded.
-    pub const WRITERS: [Create; 2] = [
-        |path, size| Writer::create(path, size, true, false),
-        |path, size| Writer::create(path, size, true, true),
-    ];
+    /// There is one way to write a video.
+    pub const WRITERS: [Create; 1] = [|path, size| Writer::create(path, size, true)];
 
     /// The encoders are part of every macOS.
     pub fn can_encode() -> AppResult<()> {
