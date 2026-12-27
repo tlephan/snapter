@@ -541,14 +541,21 @@ fn video(library: &Library, id: &str, asked: &http::HeaderMap) -> http::Response
             return response;
         }
     };
-    let end = (from + bytes.len() as u64).saturating_sub(1);
+    let (status, range) = match bytes.len() as u64 {
+        // It would start after the end.
+        0 => (StatusCode::RANGE_NOT_SATISFIABLE, format!("bytes */{size}")),
+        length => (
+            StatusCode::PARTIAL_CONTENT,
+            format!("bytes {from}-{}/{size}", from + length - 1),
+        ),
+    };
     let mut response = http::Response::new(bytes);
-    *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+    *response.status_mut() = status;
     let headers = response.headers_mut();
     let fixed = header::HeaderValue::from_static;
     headers.insert(header::CONTENT_TYPE, fixed("video/mp4"));
     headers.insert(header::ACCEPT_RANGES, fixed("bytes"));
-    if let Ok(range) = format!("bytes {from}-{end}/{size}").parse() {
+    if let Ok(range) = range.parse() {
         headers.insert(header::CONTENT_RANGE, range);
     }
     // The page takes single pictures out of it, which the webview only allows then.
@@ -818,11 +825,21 @@ mod tests {
         );
         let other = ask(&info.id, &[(header::ORIGIN, "https://example.com")]);
         assert_eq!(other.body(), b"0123456789");
+        assert_eq!(other.headers()[header::CONTENT_RANGE], "bytes 0-9/10");
         assert!(!other
             .headers()
             .contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
         for id in ["", "..", "20261224-153001-000"] {
             assert_eq!(ask(id, &[]).status(), StatusCode::NOT_FOUND, "{id}");
         }
+        let beyond = |size| {
+            let answer = ask(&info.id, &[(header::RANGE, "bytes=10-")]);
+            assert_eq!(answer.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+            assert!(answer.body().is_empty());
+            assert_eq!(answer.headers()[header::CONTENT_RANGE], size);
+        };
+        beyond("bytes */10");
+        std::fs::write(app.library.recording(&info.id).unwrap(), b"").unwrap();
+        beyond("bytes */0");
     }
 }
