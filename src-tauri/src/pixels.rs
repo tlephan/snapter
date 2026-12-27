@@ -190,18 +190,24 @@ impl Pixels {
             at(i)..at(i + 1).max(at(i) + 1)
         };
         let stride = self.width as usize * 4;
+        // The same for every row.
+        let all_columns: Vec<_> = (0..width).map(|x| span(x, width, self.width)).collect();
         let mut data = Vec::with_capacity(width as usize * height as usize * 4);
         for y in 0..height {
             let rows = span(y, height, self.height);
-            for x in 0..width {
-                let columns = span(x, width, self.width);
+            for columns in &all_columns {
                 let mut sum = [0u64; 4];
                 for row in rows.clone() {
                     let row = &self.data[row * stride + columns.start * 4..][..columns.len() * 4];
+                    // Enough for a row of MAX_SIDE pixels, and faster to add up than `sum`.
+                    let mut in_row = [0u32; 4];
                     for p in row.chunks_exact(4) {
-                        for (s, c) in sum.iter_mut().zip(p) {
-                            *s += u64::from(*c);
+                        for (s, c) in in_row.iter_mut().zip(p) {
+                            *s += u32::from(*c);
                         }
+                    }
+                    for (s, r) in sum.iter_mut().zip(in_row) {
+                        *s += u64::from(r);
                     }
                 }
                 let count = (rows.len() * columns.len()) as u64;
@@ -329,6 +335,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(checker.thumbnail(1, 1).data, [128, 128, 128, 255]);
+        // Two of the columns become one, and then the other three.
+        let row = [0, 10, 20, 30, 40].map(|c| [c, 2 * c, 200, 255 - c]);
+        let uneven = Pixels::new(5, 1, row.concat()).unwrap().thumbnail(2, 1);
+        assert_eq!((uneven.width, uneven.height), (2, 1));
+        assert_eq!(uneven.data, [5, 10, 200, 250, 30, 60, 200, 225]);
+        // The most that a row can add up to.
+        let white = Pixels::new(MAX_SIDE, 2, vec![255; MAX_SIDE as usize * 8]).unwrap();
+        assert_eq!(white.thumbnail(1, 1).data, [255; 4]);
     }
 
     /// Pictures the user opens can be of any kind.

@@ -107,17 +107,37 @@ impl From<AppError> for Refusal {
 
 fn answer(app: &AppHandle, request: Request) -> Result<Answer, Refusal> {
     let state = app.state::<AppState>();
-    check_access(&state)?;
+    let answer = while_allowed(&state, || look_up(app, request))?;
+    if let Reply::Picture(picture) = &answer.0 {
+        log::info!("the capture {} goes to snapter-cli", picture.id);
+    }
+    Ok(answer)
+}
+
+/// Checks before `work` that the user allows access, and again after it: that can take minutes, and
+/// they may have turned access off meanwhile.
+fn while_allowed(
+    state: &AppState,
+    work: impl FnOnce() -> Result<Answer, Refusal>,
+) -> Result<Answer, Refusal> {
+    check_access(state)?;
+    let answer = work();
+    check_access(state)?;
+    answer
+}
+
+fn look_up(app: &AppHandle, request: Request) -> Result<Answer, Refusal> {
+    let state = app.state::<AppState>();
     match request {
-        Request::Latest { full } => Ok(finished(app, &newest(&state)?, full)?),
+        Request::Latest { full } => finished(app, &newest(&state)?, full),
         Request::Open { full } => {
             // The page says what it opened before it is ready.
             if !state.drawings.wait_for_page(PAGE_TIMEOUT) {
                 return Err(no_editor().into());
             }
-            Ok(finished(app, &open(&state)?, full)?)
+            finished(app, &open(&state)?, full)
         }
-        Request::Get { id, full } => Ok(finished(app, &id, full)?),
+        Request::Get { id, full } => finished(app, &id, full),
         Request::List { limit, titles } => {
             let captures = list(&state, limit, titles)?;
             Ok((Reply::List { captures }, Vec::new()))
@@ -177,13 +197,14 @@ fn list(state: &AppState, limit: usize, titles: bool) -> AppResult<Vec<Listed>> 
 }
 
 /// A capture with everything the user drew on it.
-fn finished(app: &AppHandle, id: &str, full: bool) -> AppResult<Answer> {
+fn finished(app: &AppHandle, id: &str, full: bool) -> Result<Answer, Refusal> {
     let state = app.state::<AppState>();
     let info = a_picture(state.library.info(id)?)?;
     let _turn = state.drawings.turn();
+    // Many may have been before this one.
+    check_access(&state)?;
     let image = draw(app, id)?;
-    log::info!("the capture {id} goes to snapter-cli");
-    picture(id, info.created, &image, full)
+    Ok(picture(id, info.created, &image, full)?)
 }
 
 fn a_picture(info: CaptureInfo) -> AppResult<CaptureInfo> {
@@ -261,14 +282,15 @@ impl Drawings {
             return Err(no_editor());
         }
         let (request, drawn) = self.ask();
-        send(request)?;
-        let result = drawn.recv_timeout(draw_patience);
+        let result = send(request).and_then(|()| {
+            drawn.recv_timeout(draw_patience).unwrap_or_else(|_| {
+                Err(AppError::Unavailable(
+                    "The editor didn't draw the picture in time.".into(),
+                ))
+            })
+        });
         self.forget(request);
-        result.unwrap_or_else(|_| {
-            Err(AppError::Unavailable(
-                "The editor didn't draw the picture in time.".into(),
-            ))
-        })
+        result
     }
 
     fn wait_for_page(&self, patience: Duration) -> bool {
@@ -381,6 +403,27 @@ mod tests {
         // It counts at once, also when it is turned off again.
         app.config.update(|c| c.settings.agent_access = false);
         assert_eq!(check_access(&app), Err(Refusal::off()));
+    }
+
+    #[test]
+    fn an_answer_stays_here_if_access_was_turned_off_meanwhile() {
+        let app = TestApp::new("meanwhile");
+        let allow = |on| app.config.update(|c| c.settings.agent_access = on);
+        let answer = || Ok(picture("id", 7, &image(2, 1), true)?);
+        let refused = while_allowed(&app, || panic!("nothing is looked up"));
+        assert_eq!(refused, Err(Refusal::off()));
+
+        allow(true);
+        assert_eq!(while_allowed(&app, answer), answer());
+        assert_eq!(
+            while_allowed(&app, || Err(Refusal::canceled())),
+            Err(Refusal::canceled())
+        );
+        let refused = while_allowed(&app, || {
+            allow(false);
+            answer()
+        });
+        assert_eq!(refused, Err(Refusal::off()));
     }
 
     #[test]
@@ -537,5 +580,9 @@ mod tests {
         assert_eq!(shown, "No.");
         let shown = problem(drawings.draw(now, long, |_| Err(AppError::NotFound)));
         assert_eq!(shown, AppError::NotFound.to_string(), "it can't be asked");
+        assert!(
+            drawings.asked.lock().unwrap().waiting.is_empty(),
+            "nor is anything left of it"
+        );
     }
 }

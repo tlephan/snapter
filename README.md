@@ -71,14 +71,14 @@ If you had Snapter 0.9.0, the shortcut for recordings is still off: set it in *S
 
 While a recording runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
 
-In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
+In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`, which only you can open.
 
 **The command line** is the same. The program is `/Applications/Snapter.app/Contents/MacOS/snapter`. Open Snapter before you use it: if a terminal starts it, macOS asks for the permission to see the screen for the terminal.
 
 **AI agents** work as [described below](#ai-agents), with three differences:
 
 - *Let AI agents get your captures* puts `snapter-cli` on your PATH with a line in `~/.zprofile`, which zsh reads when you open a terminal. Turning it off takes the line out again, so do that before you delete Snapter. If you use another shell, or Snapter isn't in *Applications*, use the full path: `/Applications/Snapter.app/Contents/MacOS/snapter-cli`.
-- Pictures go to `$TMPDIR/snapter` if there is no `--out`.
+- Pictures go to `$TMPDIR/snapter` if there is no `--out`. Only you can open that folder.
 - An agent in a sandbox may not be able to reach Snapter. Allow it to run `snapter-cli` outside of the sandbox.
 
 ## Shortcuts from any app
@@ -159,7 +159,7 @@ All but `list` write a PNG file and print its path. Without `--out <file>`, it g
 └── logs\                    one file per day, kept for 14 days
 ```
 
-*Settings → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you keep them or turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`.
+*Settings → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you keep them or turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`. Outside of your user folder, other users of the computer may be able to open it.
 
 > **Blur, crop and cuts apply to what you copy and save, not to the library.** `image.png`, the pictures on a canvas and the recorded video still have everything in them. Share what you copied or saved, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
 >

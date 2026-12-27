@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::platform;
+
 /// The variable that sets the data folder.
 pub const HOME_ENV_OVERRIDE: &str = "SNAPTER_HOME";
 const DATA_DIR_NAME: &str = ".snapter";
@@ -45,10 +47,20 @@ impl AppPaths {
             logs: root.join("logs"),
             root,
         };
+        if is_to_be_private(&paths.root, home_dir()) {
+            // Without that it can still be used. It may be a link to a folder on another disk.
+            let _ = platform::make_private(&paths.root);
+        }
         fs::create_dir_all(&paths.library)?;
         fs::create_dir_all(&paths.logs)?;
         Ok(paths)
     }
+}
+
+/// Whether nobody else may open the data folder: a capture can show anything. A folder that the
+/// user made somewhere else stays as it is, because they may share it.
+fn is_to_be_private(root: &Path, home: Option<PathBuf>) -> bool {
+    !root.exists() || home.is_some_and(|home| root == home.join(DATA_DIR_NAME))
 }
 
 /// The data folder: `SNAPTER_HOME` if set, otherwise `<user home>/.snapter`. Doesn't create or
@@ -247,6 +259,19 @@ mod tests {
         // Where there is a file already, there can't be a folder.
         fs::write(home.join("file"), b"").unwrap();
         assert!(AppPaths::at(home.join("file")).is_err());
+        fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn a_folder_the_user_made_elsewhere_stays_as_it_is() {
+        let home = temp_home("private");
+        let (usual, own) = (home.join(".snapter"), home.join("captures"));
+        let is_private = |root: &Path| is_to_be_private(root, Some(home.clone()));
+        assert!(is_private(&usual) && is_private(&own), "they are new");
+        fs::create_dir(&usual).unwrap();
+        fs::create_dir(&own).unwrap();
+        assert!(is_private(&usual), "from an earlier version");
+        assert!(!is_private(&own) && !is_to_be_private(&own, None));
         fs::remove_dir_all(&home).unwrap();
     }
 

@@ -10,6 +10,8 @@ pub mod save_dialog;
 pub mod screen;
 pub mod shortcuts;
 
+use std::io;
+use std::path::Path;
 use std::time::Duration;
 
 use tauri::{AppHandle, Runtime, WebviewWindow, Wry};
@@ -98,4 +100,10 @@ pub fn borrow_terminal() {
     unsafe {
         AttachConsole(ATTACH_PARENT_PROCESS);
     }
+}
+
+/// Makes a folder that only this user can open. Here it gets that from the one it is in: the usual
+/// data folder and the temporary one are in the user's own, which Windows closes to the others.
+pub fn make_private(folder: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(folder)
 }

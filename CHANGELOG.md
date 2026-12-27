@@ -5,6 +5,9 @@
 - **Snapter records videos on the Mac, too:** an area, a window or the whole screen, with the sound the Mac plays, the microphone and the pointer. An area can be on several screens. Cut out what doesn't belong, copy it or save it, all as on Windows. The shortcut is `Control+Shift+5`. If you had 0.9.0, set it yourself: *Settings → Shortcuts*. See *On a Mac* in the README for what macOS asks you to allow.
 - **AI agents can get your captures on the Mac, too,** if you want: turn on *Settings → AI agents → Let AI agents get your captures*. It works as on Windows, with the same program `snapter-cli`.
 - **Quitting Snapter from the Dock, logging out and shutting down no longer lose the last edits on a Mac.** Your Mac waits until they are saved.
+- **Other users of your Mac can't open your captures any more.** macOS lets them look into a new folder unless an app closes it, and `~/.snapter` wasn't closed. The next start does that. The folder with the pictures for AI agents is closed, too. A folder you made yourself and named in `SNAPTER_HOME` stays as it is.
+- **Turning off *Let AI agents get your captures* also stops what an agent has already asked for.** Before, a request that was still waiting got its capture.
+- The captures on the left take a bit less room, so there is more for the picture.
 
 ## 0.9.0 - 2026-12-25
 

@@ -16,6 +16,10 @@ pub mod save_dialog;
 pub mod screen;
 pub mod shortcuts;
 
+use std::fs::{self, DirBuilder, File};
+use std::io;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::path::Path;
 use std::time::Duration;
 
 use objc2_app_kit::{NSWindow, NSWindowAnimationBehavior};
@@ -73,3 +77,74 @@ pub fn handle_of(window: &WebviewWindow) -> Option<isize> {
 
 /// What a program prints goes to the terminal it was started from.
 pub fn borrow_terminal() {}
+
+/// Makes a folder that only this user can open, or closes one that is there already to the others:
+/// by default, they can look into a new one. It fails if the folder is another user's, or a link:
+/// whoever made that could read what is put there, or replace it.
+pub fn make_private(folder: &Path) -> io::Result<()> {
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)?;
+    // What is looked at is also what is changed, even if another folder takes its name meanwhile.
+    let folder = File::options()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(folder)?;
+    // SAFETY: a plain call.
+    check_owner(&folder.metadata()?, unsafe { libc::geteuid() })?;
+    folder.set_permissions(fs::Permissions::from_mode(0o700))
+}
+
+fn check_owner(folder: &fs::Metadata, user: libc::uid_t) -> io::Result<()> {
+    if folder.uid() == user {
+        return Ok(());
+    }
+    Err(io::Error::new(
+        io::ErrorKind::PermissionDenied,
+        "the folder belongs to another user.",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::AppPaths;
+    use std::os::unix::fs::symlink;
+
+    #[test]
+    fn nobody_else_can_open_a_private_folder() {
+        let scratch = std::env::temp_dir().join(format!("snapter-private-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&scratch);
+        let mode = |folder: &Path| fs::metadata(folder).unwrap().mode() & 0o777;
+        let folder = scratch.join("new").join("data");
+        make_private(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        assert_eq!(mode(&scratch.join("new")), 0o700, "nor those above it");
+
+        // One from an earlier version. What is in it stays.
+        fs::write(folder.join("file"), "x").unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        make_private(&folder).unwrap();
+        assert_eq!(mode(&folder), 0o700);
+        assert_eq!(fs::read(folder.join("file")).unwrap(), b"x");
+
+        // A new data folder is one.
+        let paths = AppPaths::at(scratch.join("home")).unwrap();
+        assert_eq!(mode(&paths.root), 0o700);
+
+        // One that could lead anywhere, and a file.
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755)).unwrap();
+        let link = scratch.join("link");
+        symlink(&folder, &link).unwrap();
+        assert!(make_private(&link).is_err());
+        assert_eq!(mode(&folder), 0o755, "it is left alone");
+        assert!(make_private(&folder.join("file")).is_err());
+
+        let about = fs::metadata(&folder).unwrap();
+        check_owner(&about, about.uid()).unwrap();
+        let err = check_owner(&about, about.uid() + 1).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        fs::remove_dir_all(&scratch).unwrap();
+    }
+}
