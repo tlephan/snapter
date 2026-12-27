@@ -67,6 +67,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `agent/program.rs` | `snapter-cli` itself (`src/bin/snapter-cli.rs`): arguments, help, exit codes, starting the app, and writing the PNG file. |
 | `agent/mod.rs`, `agent/pipe.rs` | The messages between the two, and the named pipe they go through. |
 | `agent/user_path.rs` | Puts the program's folder on the user's PATH, and takes it off again. |
+| `platform/macos/quit.rs` | Has macOS wait until everything is saved, when it wants the app to quit. |
 | `cli.rs`, `paths.rs`, `logs.rs`, `window_state.rs`, `error.rs` | Arguments; the data folder and atomic writes; one log per day, kept for 14 days; window placement and theme; `AppError`. |
 
 ## Frontend modules (`src`)
@@ -105,7 +106,7 @@ What is different on a Mac:
 - **Stopping from the menu bar.** macOS shows there that the screen is recorded, and lets the user stop it. That counts as *Stop* on the bar (`Screen::is_stopped`).
 - **The clipboard** gets the image as PNG, marked for this Mac only: Universal Clipboard would hand it to other devices.
 - **Deleting** goes to the Trash. **The tray** is an icon in the menu bar, and a click opens its menu. A capture from there waits a moment (`MENU_FADE`), or the menu would be in it.
-- **Quitting** from the app's menu, with Command+Q or from the icon in the menu bar goes through `tray::request_quit`. *Quit* in the Dock and logging out don't: the app only learns of them when it is ending. It still waits for files that are being written, but an edit of the last moment can be lost.
+- **Quitting** from the app's menu, with Command+Q or from the icon in the menu bar goes through `tray::request_quit`. For *Quit* in the Dock, logging out and shutting down, AppKit asks the app's delegate (`applicationShouldTerminate`). That is Tauri's, which doesn't know the question, so `quit.rs` adds the method to it. It has AppKit wait, asks the page to save as always, and answers when the page is done. If the page can't quit yet, because something can't be saved or a file is still being made, the answer is no: the user sees why, and a log out is stopped.
 - **The installer** is a `.dmg` for Apple chips (`tauri.macos.conf.json`). It has no signature that Apple knows, so macOS refuses the first start until the user allows it, and may ask for the screen again after an update.
 
 ## Key flows

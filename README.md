@@ -75,8 +75,6 @@ While a recording runs, macOS shows in the menu bar that the screen is recorded,
 
 In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
 
-Quit Snapter from its menu, with `Command+Q` or from the icon in the menu bar. *Quit* in the Dock ends it at once, which can lose what you drew in the last second.
-
 ## Shortcuts from any app
 
 | | Default |

@@ -630,6 +630,9 @@ pub fn app_ready(app: AppHandle, state: State<'_, AppState>) {
 /// Shows the window, e.g. once a new capture is drawn.
 #[tauri::command]
 pub fn show_window(app: AppHandle) {
+    // The page also shows it when it can't quit yet, and says why. The system must not wait for
+    // that: the user may have to decide something first.
+    platform::answer_quit(false);
     reveal_main_window(&app);
 }
 
@@ -660,7 +663,7 @@ pub fn quit_request_received() {
 
 #[tauri::command]
 pub fn quit_app(app: AppHandle) {
-    app.exit(0);
+    tray::quit(&app);
 }
 
 /// Lets the UI write errors into the app log file.

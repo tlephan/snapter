@@ -32,6 +32,11 @@ pub fn set_up(_app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+/// Tells the system whether the app can end now, if it waits for that: Windows doesn't.
+pub fn answer_quit(_yes: bool) -> bool {
+    false
+}
+
 /// Coordinates in real pixels on every screen, whatever its scaling. For this thread only.
 pub fn see_real_pixels() {
     // SAFETY: a plain call.

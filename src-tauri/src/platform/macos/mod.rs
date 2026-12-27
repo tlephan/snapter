@@ -12,6 +12,7 @@ pub mod clipboard;
 mod menu;
 pub mod overlay;
 mod paint;
+mod quit;
 pub mod record;
 pub mod recycle;
 pub mod save_dialog;
@@ -23,6 +24,8 @@ use std::time::Duration;
 use objc2_app_kit::{NSWindow, NSWindowAnimationBehavior};
 use tauri::{AppHandle, Runtime, WebviewWindow};
 
+pub use quit::answer as answer_quit;
+
 /// Whether a click on the tray icon opens its menu, instead of the window.
 pub const TRAY_OPENS_MENU: bool = true;
 /// How long that menu may still be seen after a click in it. A capture must not have it.
@@ -32,6 +35,7 @@ pub const KEYBOARD_SETTINGS: &str = "x-apple.systempreferences:com.apple.prefere
 
 /// What the system needs once the app is set up.
 pub fn set_up(app: &AppHandle) -> tauri::Result<()> {
+    quit::watch(app);
     menu::set(app)
 }
 

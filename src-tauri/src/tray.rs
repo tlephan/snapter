@@ -133,7 +133,7 @@ static QUIT_REQUESTS_RECEIVED: AtomicU64 = AtomicU64::new(0);
 pub fn request_quit(app: &AppHandle) {
     let request = QUIT_REQUESTS.fetch_add(1, Ordering::SeqCst) + 1;
     if app.emit(EVENT_QUIT_REQUESTED, ()).is_err() {
-        app.exit(0);
+        quit(app);
         return;
     }
     let handle = app.clone();
@@ -141,9 +141,17 @@ pub fn request_quit(app: &AppHandle) {
         std::thread::sleep(Duration::from_secs(3));
         if QUIT_REQUESTS_RECEIVED.load(Ordering::SeqCst) < request {
             log::warn!("UI did not answer the quit request in time; exiting");
-            handle.exit(0);
+            quit(&handle);
         }
     });
+}
+
+/// Ends the app. By now everything is saved, or can't be.
+pub fn quit(app: &AppHandle) {
+    // The system may have asked for it. Then it ends the app when it hears that it can.
+    if !platform::answer_quit(true) {
+        app.exit(0);
+    }
 }
 
 /// Called (through a command) as soon as the UI gets a quit request: from then on it decides.
