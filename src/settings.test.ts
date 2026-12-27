@@ -22,6 +22,7 @@ const settings: Settings = {
   recordPointer: true,
   showCaptures: true,
   capturesPosition: "bottom",
+  showGrid: true,
   closeToTray: true,
   launchAtStartup: false,
   autoDelete: true,
@@ -130,6 +131,15 @@ describe("the dialog", () => {
     await settle();
     expect(save.mock.calls[0]![0]).toMatchObject({ autoDelete: false });
     expect(toggle("autoDelete").checked).toBe(false);
+  });
+
+  it("shows grid lines or not", async () => {
+    make();
+    expect(toggle("showGrid").checked).toBe(true);
+    toggle("showGrid").click();
+    await settle();
+    expect(save.mock.calls[0]![0]).toMatchObject({ showGrid: false });
+    expect(applied.mock.calls[0]![0].showGrid).toBe(false);
   });
 
   it("puts the captures elsewhere, and shows them there", async () => {

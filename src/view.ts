@@ -12,6 +12,16 @@ const MARGIN = 16;
 /** At least this much of the image stays in view when moving it around. */
 const KEEP = 60;
 
+/**
+ * How far apart grid lines are, in image pixels: the smallest of 1, 2, 5, 10, 20, 50 and so on that is
+ * at least `apart` view pixels.
+ */
+export function gridStep(scale: number, apart: number): number {
+  const least = Math.max(1, apart / scale);
+  const power = 10 ** Math.floor(Math.log10(least));
+  return power * [1, 2, 5, 10].find((n) => n * power >= least)!;
+}
+
 export class View {
   /** View pixels per image pixel. */
   scale = 1;
@@ -96,5 +106,22 @@ export class View {
   /** The visible part of the image, in view coordinates. */
   get frame(): Rect {
     return { x: this.ox, y: this.oy, w: this.area.w * this.scale, h: this.area.h * this.scale };
+  }
+
+  /**
+   * Where grid lines are that can be seen, in view coordinates. They are counted from the top left
+   * corner, and at least `apart` from each other.
+   */
+  gridLines(apart: number): { xs: number[]; ys: number[] } {
+    const step = gridStep(this.scale, apart) * this.scale;
+    const along = (start: number, length: number, view: number) => {
+      const lines: number[] = [];
+      // None right before the edge: it would look like a second edge, and could stick out.
+      const end = Math.min(length - apart / 8, view - start);
+      for (let i = Math.max(1, Math.ceil(-start / step)); i * step < end; i++) lines.push(Math.round(start + i * step));
+      return lines;
+    };
+    const { x, y, w, h } = this.frame;
+    return { xs: along(x, w, this.size.w), ys: along(y, h, this.size.h) };
   }
 }

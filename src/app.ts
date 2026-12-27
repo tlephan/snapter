@@ -136,6 +136,7 @@ export class App {
       onChange: () => this.showState(),
       onStyles: () => this.keepStyles(),
     });
+    this.editor.showGrid(data.settings.showGrid);
     this.player = new Player({
       onEdit: () => this.onCut(),
       onChange: () => this.showState(),
@@ -923,6 +924,7 @@ export class App {
     this.settings = settings;
     this.applyTheme();
     this.editor.readTheme();
+    this.editor.showGrid(settings.showGrid);
     this.showShortcuts(problems);
     // Only then: it scrolls to the open capture.
     if (settings.capturesPosition !== before.capturesPosition || settings.showCaptures !== before.showCaptures) {

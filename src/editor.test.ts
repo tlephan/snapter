@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Editor, closeImages } from "./editor";
 import { EMPTY_DOC, type Doc, type Item, type Point } from "./model";
-import { VIEW, bitmap, openPage, pixels, type Page } from "./test-page";
+import { VIEW, bitmap, offscreen, openPage, pixels, type Page } from "./test-page";
 import { DEFAULT_STYLES, type ToolName } from "./tools";
 import { byId } from "./ui";
 
@@ -644,6 +644,32 @@ describe("the view", () => {
     canvas.dispatchEvent(new Event("contextrestored"));
     page.frame();
     expect(page.canvas.of("drawImage")).toHaveLength(1);
+  });
+
+  it("has grid lines on the screen only, and not while cropping", () => {
+    open();
+    const boxes = (from: Page["canvas"]) => from.of("rect").map((c) => c.args);
+    const plain = boxes(drawn());
+    expect(plain, "the edge of the picture").toEqual([[LEFT, TOP, IMAGE.w, IMAGE.h]]);
+    editor.showGrid(true);
+    const shown = drawn();
+    // Every 50 pixels: seven lines down and three across, each a dark and a light one.
+    expect(boxes(shown)).toHaveLength(plain.length + 2 * (7 + 3));
+    expect(boxes(shown)).toContainEqual([LEFT + 50, TOP, 1, IMAGE.h]);
+    expect(boxes(shown)).toContainEqual([LEFT, TOP + 150, IMAGE.w, 1]);
+    expect(shown.of("fill").map((c) => c.with.fillStyle)).toEqual(["rgba(0, 0, 0, 0.16)", "rgba(255, 255, 255, 0.16)"]);
+
+    offscreen.length = 0;
+    editor.render();
+    expect(offscreen.flatMap((o) => o.of("rect")), "none in a result").toEqual([]);
+    editor.setTool("crop");
+    expect(drawn().of("fill").map((c) => c.with.fillStyle)).not.toContain("rgba(255, 255, 255, 0.16)");
+    editor.endCrop(false);
+    editor.showGrid(false);
+    expect(boxes(drawn())).toEqual(plain);
+    editor.close();
+    editor.showGrid(true);
+    expect(boxes(drawn()), "nothing is open").toEqual([]);
   });
 
   it("says with the pointer what a press would do", () => {

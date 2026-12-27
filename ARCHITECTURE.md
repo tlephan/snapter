@@ -75,7 +75,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | Module | Responsibility |
 | --- | --- |
 | `app.ts` | Ties the window together: toolbar, panel, captures, keyboard, opening and quitting. |
-| `editor.ts` | The canvas: turns the pointer and keys into edits. Knows nothing about files or the rest of the window. |
+| `editor.ts` | The canvas: turns the pointer and keys into edits, and draws what is only on the screen, such as handles and grid lines. Knows nothing about files or the rest of the window. |
 | `render.ts` | Draws a capture with its edits. The editor, the copied or saved picture and the previews all use it, so they are the same. |
 | `model.ts` | The document (`Doc`: items and crop) and its geometry: bounds, hit tests, handles, moving and resizing. Pure. |
 | `tools.ts` | The tools, their keys, and the style each was last used with. |
@@ -83,7 +83,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `cuts.ts` | What is cut out of a recording, and what is left. Pure. |
 | `history.ts` | Undo and redo: a list of documents that share what didn't change. Quick changes of the same kind (dragging a slider) are one step. |
 | `saver.ts` | Saves edits a moment after they are made, one capture at a time, and retries. |
-| `view.ts` | Zoom and position of the picture. |
+| `view.ts` | Zoom and position of the picture, and where grid lines go. |
 | `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press, into a shortcut or as one of the app's own keys on any keyboard; messages; dates; icons. |
 | `platform.ts` | What is different on a Mac: Command for Ctrl, a few words, and hiding what is only about Windows (`.windows-only`). |

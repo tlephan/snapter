@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { View, ZOOM_MAX, ZOOM_MIN } from "./view";
+import { View, ZOOM_MAX, ZOOM_MIN, gridStep } from "./view";
 
 function view(w: number, h: number): View {
   const v = new View();
@@ -79,4 +79,33 @@ it("stays where it is when the same part is shown again", () => {
   }
   v.show({ x: 0, y: 0, w: 4000, h: 3000 }, true);
   expect(v.scale).toBeLessThan(1);
+});
+
+it("puts grid lines at round distances that suit the zoom", () => {
+  for (const [scale, step] of [[1, 50], [0.96, 50], [0.95, 100], [0.5, 100], [0.25, 200], [0.05, 1000], [2, 50], [5, 10], [16, 5], [100, 1]] as const) {
+    expect(gridStep(scale, 48), `at ${scale}`).toBe(step);
+  }
+  for (let scale = ZOOM_MIN; scale <= ZOOM_MAX; scale *= 1.07) {
+    const apart = gridStep(scale, 48) * scale;
+    expect(apart).toBeGreaterThanOrEqual(48);
+    expect(apart).toBeLessThanOrEqual(120.001);
+  }
+});
+
+it("counts the grid lines from the corner of the picture, and leaves out those that can't be seen", () => {
+  // At 50%, 1000 × 500 view pixels, 16 from the left and 116 from the top.
+  const v = view(2000, 1000);
+  expect(v.gridLines(48)).toEqual({ xs: Array.from({ length: 19 }, (_, i) => 66 + i * 50), ys: Array.from({ length: 9 }, (_, i) => 166 + i * 50) });
+  // The same from the corner of a crop.
+  v.show({ x: 37, y: 11, w: 160, h: 51 }, true);
+  expect(v.frame).toEqual({ x: 436, y: 341, w: 160, h: 51 });
+  expect(v.gridLines(48)).toEqual({ xs: [486, 536, 586], ys: [] });
+  v.show({ x: 37, y: 11, w: 152, h: 51 }, true);
+  expect(v.gridLines(48).xs, "the last one would be 2 pixels before the edge").toEqual([490, 540]);
+  // Zoomed in, most of the picture is outside. Its corner is at -4487, -1634, and every 80 pixels there is a line.
+  v.show({ x: 0, y: 0, w: 2000, h: 1000 }, true);
+  v.zoomTo(4);
+  v.pan(-1003, 0);
+  expect(v.frame).toMatchObject({ x: -4487, y: -1634 });
+  expect(v.gridLines(48)).toEqual({ xs: Array.from({ length: 12 }, (_, i) => 73 + i * 80), ys: Array.from({ length: 9 }, (_, i) => 46 + i * 80) });
 });
