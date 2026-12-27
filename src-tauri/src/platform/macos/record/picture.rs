@@ -95,9 +95,11 @@ impl Picture {
                 let (start, row, rows) = plane_of(&buffer, index)?;
                 Some((std::slice::from_raw_parts_mut(start, row * rows), row))
             };
-            let filled = plane(0)
-                .zip(plane(1))
-                .map(|(light, color)| fill(light, color));
+            let filled = plane(0).zip(plane(1)).map(|(light, color)| {
+                fill((&mut *light.0, light.1), (&mut *color.0, color.1));
+                repeat_edge(light, size.0 as usize, 1);
+                repeat_edge(color, size.0 as usize, 2);
+            });
             CVPixelBufferUnlockBaseAddress(&buffer, flags);
             filled
         };
@@ -150,6 +152,18 @@ fn copy_rows((from, from_row): Plane, (to, to_row): PlaneMut, width: usize, rows
     let pairs = from.chunks(from_row).zip(to.chunks_mut(to_row));
     for (from, to) in pairs.take(rows) {
         to[..width].copy_from_slice(&from[..width]);
+    }
+}
+
+/// Goes on with the last `step` bytes of each row in those that are left after it. They don't show,
+/// but the encoder works on blocks of 16 pixels, and what is there can change the color of the edge.
+fn repeat_edge((bytes, row): PlaneMut, width: usize, step: usize) {
+    for row in bytes.chunks_mut(row) {
+        let (shown, rest) = row.split_at_mut(width);
+        let edge = &shown[width.saturating_sub(step)..];
+        for (to, from) in rest.iter_mut().zip(edge.iter().cycle()) {
+            *to = *from;
+        }
     }
 }
 
@@ -300,6 +314,17 @@ mod tests {
         // One that is larger than it should be doesn't leave the picture.
         let whole = Picture::put_together((4, 2), &[(&right, (2, 0))]).unwrap();
         assert_eq!(whole.bytes((4, 2))[..8], [16, 16, 30, 30, 16, 16, 30, 30]);
+    }
+
+    #[test]
+    fn the_edge_goes_on_after_the_picture() {
+        let after = |step| {
+            let mut bytes = [1, 2, 9, 9, 9, 3, 4, 9, 9, 9];
+            repeat_edge((&mut bytes, 5), 2, step);
+            bytes
+        };
+        assert_eq!(after(1), [1, 2, 2, 2, 2, 3, 4, 4, 4, 4]);
+        assert_eq!(after(2), [1, 2, 1, 2, 1, 3, 4, 3, 4, 3]);
     }
 
     #[test]
