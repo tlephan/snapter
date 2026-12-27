@@ -177,3 +177,21 @@ jobs:
       # allow it, and say so.
       - name: Test
         run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml -- --show-output
+
+      # Temporary: how far the colors of an exported video are off here and on main, on one machine.
+      - name: Measure
+        if: always()
+        run: |
+          git fetch --depth 1 origin main
+          git worktree add ../main FETCH_HEAD
+          cp src-tauri/src/record/export.rs ../main/src-tauri/src/record/export.rs
+          export CARGO_TARGET_DIR="$PWD/target"
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          for folder in . ../main; do
+            for tests in export "" export ""; do
+              echo "== $folder, tests: ${tests:-all}"
+              cargo test --locked --profile ci --lib --manifest-path $folder/src-tauri/Cargo.toml $tests -- --nocapture 2>&1 \
+                | grep -E "MEASURE|^error|test result|panicked" || true
+            done
+          done
+          exit 1

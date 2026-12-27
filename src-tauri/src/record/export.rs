@@ -202,6 +202,7 @@ mod tests {
         let all = 0..Time::MAX;
         reader.seek(&all).unwrap();
         let (mut pictures, mut heard) = (Vec::new(), Vec::new());
+        let mut worst = (0, 0, 0, 0);
         while read(&reader, Track::Pictures, &all, |sample, at, _| {
             let picture = reader.picture(sample)?.bytes(size);
             assert_eq!(picture.len(), nv12::size_of_picture(size.0, size.1));
@@ -212,24 +213,22 @@ mod tests {
                 let right = light + BRIGHTER;
                 assert!(is_near(row[width / 2 + 8], right) && is_near(row[width - 8], right));
             }
-            let colors = picture[width * height..].chunks(2);
-            let wrong: Vec<_> = colors
-                .enumerate()
-                .filter(|(_, pair)| !is_near(pair[0], COLOR[0]) || !is_near(pair[1], COLOR[1]))
-                .map(|(i, pair)| (i % (width / 2), i / (width / 2), pair.to_vec()))
-                .collect();
-            assert!(
-                wrong.is_empty(),
-                "{size:?} at {at}: {} wrong colors, such as {:?}",
-                wrong.len(),
-                &wrong[..wrong.len().min(8)]
-            );
+            for (i, pair) in picture[width * height..].chunks(2).enumerate() {
+                let off = pair[0].abs_diff(COLOR[0]).max(pair[1].abs_diff(COLOR[1]));
+                if off > worst.0 {
+                    worst = (off, at, i % (width / 2), i / (width / 2));
+                }
+            }
             pictures.push((at, light));
             Ok(())
         })
         .unwrap()
         .is_some()
         {}
+        println!(
+            "MEASURE {:?} worst color (off by, at, x, y) {worst:?}",
+            path.file_name().unwrap()
+        );
         while read(&reader, Track::Sound, &all, |sample, _, part| {
             heard.extend(heard_in(&reader.sound(sample)?, part).iter().step_by(2));
             Ok(())
