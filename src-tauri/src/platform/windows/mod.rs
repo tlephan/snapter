@@ -3,6 +3,7 @@
 pub mod clipboard;
 pub mod overlay;
 pub mod paint;
+pub mod record;
 pub mod recycle;
 pub mod save_dialog;
 pub mod screen;
@@ -18,8 +19,6 @@ use windows::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
 
-/// Whether videos can be recorded.
-pub const CAN_RECORD: bool = true;
 /// Whether a click on the tray icon opens its menu, instead of the window.
 pub const TRAY_OPENS_MENU: bool = false;
 /// How long that menu may still be seen after a click in it: it is gone at once.

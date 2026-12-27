@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents and contributors working on this repository.
 
-Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows and macOS. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos; ScreenCaptureKit and AppKit on macOS) and a framework-free TypeScript editor built with Vite. macOS gets its features one after the other: it has no recording and nothing for AI agents yet. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
+Snapter is a 100% local screenshot app with a simple editor and video recording, for Windows and macOS. It has a Rust + Tauri 2 backend that captures natively (Win32/GDI, and Media Foundation for videos; ScreenCaptureKit, AVFoundation and AppKit on macOS) and a framework-free TypeScript editor built with Vite. macOS gets its features one after the other: it has nothing for AI agents yet. Read [ARCHITECTURE.md](ARCHITECTURE.md) before making structural changes. User-facing behavior is documented in [README.md](README.md); keep it in sync.
 
 ## Commands
 
@@ -50,7 +50,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 
 ## Invariants: don't break these
 
-- **What differs between the systems is in `platform/`,** with the same names in `windows/` and `macos/` (`platform/mod.rs` lists them), and in `src/platform.ts` for the page. No `#[cfg(windows)]` elsewhere for something that belongs there. `record/` and `agent/` are Windows code until macOS has them.
+- **What differs between the systems is in `platform/`,** with the same names in `windows/` and `macos/` (`platform/mod.rs` lists them), and in `src/platform.ts` for the page. No `#[cfg(windows)]` elsewhere for something that belongs there. `agent/` is Windows code until macOS has it.
 - **The key press comes first.** Nothing may delay the overlay, and the editor gets the pixels before anything is encoded or written. Don't move capture or picking into the page.
 - **`image.png` is written once**, and so are the pictures on a canvas (`picture-1.png` and so on). Edits live in `edits.json`. Don't bake them into the image. A picture's file stays when it is removed from the canvas: undo needs it. A recorded video is written once, too; cuts are edits.
 - **Older `edits.json` files must open.** Unknown or broken items are left out, not fatal.
@@ -58,10 +58,11 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 - **The overlay must always be able to close.** It covers every screen: `Esc`, losing focus and a change of the screens all end it. Don't let it wait for anything else.
 - **A recording is never lost, and never a surprise.** Quitting and shutting down complete the file first. The microphone is off until the user turns it on. The bar, the frame and the countdown stay out of the picture, and the bar doesn't take the keyboard while it records.
 - **Physical pixels** everywhere in `capture/` and `record/` (on macOS those of the sharpest screen, see `platform/macos/screen.rs`). Their threads set their own DPI awareness.
+- **On macOS, only the main thread touches windows,** and a recording never waits for it: when the app quits, the main thread waits for the recording. Calls of AVFoundation go through `guarded` (`platform/macos/record/media.rs`), because it throws exceptions. The app starts on macOS 14: a constant or function that is newer keeps it from starting there.
 - **What you see is what you get.** The editor, copies, saved files and previews all draw through `render.ts`.
 - **Blur removes information** from the copied and saved picture. It must stay below the other items, but above the pictures on a canvas, and be computed from the capture with those pictures on it, never be only a visual effect in the page. It replaces the pixels it hides: drawn on top, a blur of a see-through picture would leave it readable. `BlurCache` is for the screen only.
 - **Local only.** No network calls, telemetry, or remote fonts, scripts or images. Don't loosen the CSP or widen `capabilities/default.json`. The CSP names the app's own scheme for previews and recordings, and nothing else. Plugins are used from Rust only.
-- **Media Foundation is loaded at runtime** (`record/media.rs`). Don't link to `mfplat.dll` or `mfreadwrite.dll`: an N edition of Windows has neither, and the app wouldn't start.
+- **Media Foundation is loaded at runtime** (`platform/windows/record/media.rs`). Don't link to `mfplat.dll` or `mfreadwrite.dll`: an N edition of Windows has neither, and the app wouldn't start.
 - **AI agents get finished pictures only,** and only while the user allows it (*Settings → AI agents*, off by default). `snapter-cli` must never return `image.png` of an edited capture, change or delete captures, return or start a recording, or capture anything the user didn't pick. The app checks the setting for every request.
 - **`snapter-cli --help` is the interface.** Agents learn from it what they can do, so keep it complete, in plain ASCII, and the exit codes stable.
 - **Ids from the page are checked** (`library::is_id`) before they become a path. The page never sends a file path.

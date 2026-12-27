@@ -173,5 +173,7 @@ jobs:
       - name: Clippy
         run: cargo clippy --locked --profile ci --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
+      # With the output of all tests: those that need the screen are left out where macOS does not
+      # allow it, and say so.
       - name: Test
-        run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml
+        run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml -- --show-output

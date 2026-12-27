@@ -45,7 +45,7 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
             if let Some(mode) = mode_of(&settings, shortcut) {
                 capture::start(app, capture::Request::now(mode));
             } else if parse(&settings.record_shortcut) == Some(*shortcut) {
-                record::toggle(app, false);
+                record::toggle(app, record::Origin::Elsewhere);
             }
         })
         .build()

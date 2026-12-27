@@ -2,7 +2,7 @@
 
 # Snapter - Screenshots with a simple editor
 
-A fast, 100% local screenshot app for Windows and macOS. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop. Or, on Windows, record it as a video, and cut out what doesn't belong.
+A fast, 100% local screenshot app for Windows and macOS. Press a key, drag over what you want, and the capture is on your clipboard and open in an editor with arrows, text, callouts, shapes, step numbers, blur and crop. Or record it as a video, and cut out what doesn't belong.
 
 ![Snapter with a capture open: an arrow, a box, a callout, a highlight and blurred email addresses drawn on it](./docs/screenshot.png)
 
@@ -54,18 +54,24 @@ Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no adm
 
 ## On a Mac
 
-Snapter for macOS takes captures and has the whole editor. It can't record videos yet, and AI agents can't get captures from it.
+Snapter for macOS takes captures, records videos and has the whole editor. AI agents can't get captures from it yet.
 
-It needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>_aarch64.dmg` and drag Snapter to *Applications*. Two things have to be allowed once:
+It needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>_aarch64.dmg` and drag Snapter to *Applications*. Three things have to be allowed once:
 
 1. **The first start.** The app isn't registered with Apple, so macOS refuses to open it. Choose *Open Anyway* in *System Settings → Privacy & Security*.
 2. **The first capture.** Allow Snapter in *System Settings → Privacy & Security → Screen & System Audio Recording*. Then quit it and open it again. macOS may want this again after an update.
+3. **The microphone,** if you want it in a recording. macOS asks when you turn it on, on the recording bar. If you said no, change it in *System Settings → Privacy & Security → Microphone*.
 
 | | Default |
 | --- | --- |
 | Capture an area or window | `Control+Shift+4` |
 | Capture the whole screen | `Control+Shift+3` |
 | Capture the same area again | `Control+Shift+2` |
+| Start or stop a recording | `Control+Shift+5` |
+
+If you had Snapter 0.9.0, the shortcut for recordings is still off: set it in *Settings → Shortcuts*.
+
+A recording is of one screen. If you pick an area across two, it has the part on the screen with most of it. While it runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
 
 In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
 

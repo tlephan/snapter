@@ -18,34 +18,25 @@ use objc2::runtime::AnyObject;
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSApplicationDidChangeScreenParametersNotification,
-    NSAttributedStringNSStringDrawing as _, NSBackingStoreType, NSColor, NSCursor, NSEvent,
-    NSEventModifierFlags, NSFont, NSFontAttributeName, NSFontWeightSemibold,
-    NSForegroundColorAttributeName, NSPanel, NSScreenSaverWindowLevel, NSTrackingArea,
-    NSTrackingAreaOptions, NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSAttributedStringNSStringDrawing as _, NSBackingStoreType, NSCursor, NSEvent,
+    NSEventModifierFlags, NSPanel, NSScreenSaverWindowLevel, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGAssociateMouseAndMouseCursorPosition, CGColor, CGDisplayBounds, CGEvent, CGImage,
-    CGMainDisplayID, CGMutablePath, CGWarpMouseCursorPosition,
+    CGAssociateMouseAndMouseCursorPosition, CGColor, CGEvent, CGImage, CGMutablePath,
+    CGWarpMouseCursorPosition,
 };
-use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSNotification, NSNotificationCenter, NSString,
-};
+use objc2_foundation::{NSNotification, NSNotificationCenter};
 use objc2_quartz_core::{
     kCAFillRuleEvenOdd, kCAFilterNearest, CALayer, CAShapeLayer, CATextLayer, CATransaction,
 };
 
-use super::screen::{to_point, Display, Snapshot};
+use super::paint::{self, text, Rgb, ACCENT, PANEL, PANEL_EDGE, PANEL_TEXT};
+use super::screen::{to_frame, to_point, Display, Snapshot};
 use crate::capture::{Look, Point, Purpose, Rect, Selection, Selector, CELLS};
 use crate::error::AppResult;
 
-type Rgb = (u8, u8, u8);
-// The same as on Windows (`windows/paint.rs`).
-const ACCENT: Rgb = (0x8f, 0x74, 0xff);
-const PANEL: Rgb = (0x20, 0x1c, 0x2b);
-const PANEL_EDGE: Rgb = (0x5a, 0x52, 0x70);
-const PANEL_TEXT: Rgb = (0xff, 0xff, 0xff);
 /// How much black is over the picture: 9/16 of the brightness are left.
 const DIM: f64 = 7.0 / 16.0;
 
@@ -96,7 +87,7 @@ fn open(
     );
     let hint = purpose.hint();
     let points = Look::of(&selector, shot.bounds, |_| 0).text_size / shot.unit;
-    let hint_width = text(hint, f64::from(points)).size().width * f64::from(shot.unit);
+    let hint_width = text(hint, f64::from(points), PANEL_TEXT).size().width * f64::from(shot.unit);
     let panes: Vec<Pane> = shot
         .displays
         .iter()
@@ -310,11 +301,8 @@ impl Pane {
         let area = display.rect.offset(-shot.bounds.x, -shot.bounds.y);
         let unit = shot.unit;
         let points = |units: i32| f64::from(units) / f64::from(unit);
-        let size = CGSize::new(points(area.width), points(area.height));
-        // AppKit measures from the bottom of the primary screen.
-        let primary = CGDisplayBounds(CGMainDisplayID()).size.height;
-        let bottom = primary - points(display.rect.bottom());
-        let place = CGRect::new(CGPoint::new(points(display.rect.x), bottom), size);
+        let place = to_frame(display.rect, unit);
+        let size = place.size;
 
         let window = Panel::new(mtm, place);
         let view = View::new(mtm, CGRect::new(CGPoint::ZERO, size));
@@ -441,9 +429,9 @@ impl Pane {
     }
 }
 
-fn color((r, g, b): Rgb, alpha: f64) -> CFRetained<CGColor> {
-    let part = |value: u8| f64::from(value) / 255.0;
-    CGColor::new_srgb(part(r), part(g), part(b), alpha)
+fn color(rgb: Rgb, alpha: f64) -> CFRetained<CGColor> {
+    let [r, g, b] = paint::parts(rgb);
+    CGColor::new_srgb(r, g, b, alpha)
 }
 
 fn show_image(layer: &CALayer, image: Option<&CFRetained<CGImage>>) {
@@ -452,28 +440,9 @@ fn show_image(layer: &CALayer, image: Option<&CFRetained<CGImage>>) {
     unsafe { layer.setContents(image) };
 }
 
-/// One line of white text of this size, in points.
-fn text(line: &str, size: f64) -> Retained<NSAttributedString> {
-    // SAFETY: names of attributes, which are always there, with values of the kind they need.
-    unsafe {
-        let font = NSFont::systemFontOfSize_weight(size, NSFontWeightSemibold);
-        let white = NSColor::whiteColor();
-        let values: [&AnyObject; 2] = [&font, &white];
-        let attributes = NSDictionary::from_slices(
-            &[NSFontAttributeName, NSForegroundColorAttributeName],
-            &values,
-        );
-        NSAttributedString::initWithString_attributes(
-            NSAttributedString::alloc(),
-            &NSString::from_str(line),
-            Some(&attributes),
-        )
-    }
-}
-
 /// Puts text in the middle of `area`.
 fn write_text(layer: &CATextLayer, line: &str, size: f64, area: CGRect) {
-    let line = text(line, size);
+    let line = text(line, size, PANEL_TEXT);
     let size = line.size();
     let (width, height) = (size.width.ceil(), size.height.ceil());
     // SAFETY: a text with attributes is one of the things such a layer can show.

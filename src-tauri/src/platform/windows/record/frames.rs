@@ -23,9 +23,13 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIOutputDuplication, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO,
 };
 
+use super::media::Picture;
 use crate::capture::Rect;
 use crate::error::AppResult;
+use crate::pixels::Pixels;
 use crate::platform::screen::{copy_screens, from_win, Dib, Pointer};
+use crate::record::nv12::Converter;
+use crate::record::video::Area;
 
 /// How long to wait before asking Windows for the pictures of the screen again. It takes them
 /// away while it asks for a password, when the computer is locked, and when a screen changes.
@@ -34,6 +38,9 @@ const TRY_AGAIN: Duration = Duration::from_millis(500);
 pub struct Screen {
     area: Rect,
     image: Dib,
+    converter: Converter,
+    /// That of the video.
+    size: (u32, u32),
     source: Source,
     with_pointer: bool,
     /// The pointer on `image`, and the pixels that are under it.
@@ -48,9 +55,10 @@ enum Source {
 }
 
 impl Screen {
-    /// `area` is in the coordinates of the screens. The thread must see real pixels, as in a
-    /// capture.
-    pub fn new(area: Rect, with_pointer: bool) -> AppResult<Self> {
+    /// The thread must see real pixels, as in a capture. `size` is that of the video.
+    pub fn new(area: &Area, size: (u32, u32), with_pointer: bool) -> AppResult<Self> {
+        let converter = Converter::new(area.pixels, size);
+        let area = area.rect;
         let image = Dib::new(area.width, area.height)?;
         // The first picture. A still screen doesn't give one otherwise.
         copy_screens(&image, area)?;
@@ -64,6 +72,8 @@ impl Screen {
         let mut screen = Self {
             area,
             image,
+            converter,
+            size,
             source,
             with_pointer,
             pointer: None,
@@ -72,9 +82,22 @@ impl Screen {
         Ok(screen)
     }
 
-    /// `0x..RRGGBB`, top row first.
-    pub fn pixels(&self) -> &[u32] {
-        self.image.pixels()
+    /// The picture as it goes into the video.
+    pub fn picture(&mut self) -> AppResult<Picture> {
+        let (pixels, converter) = (self.image.pixels(), &mut self.converter);
+        Picture::new(self.size, |to| converter.convert(pixels, to))
+    }
+
+    /// The picture as an image.
+    pub fn image(&self) -> Pixels {
+        let (width, height) = (self.image.width() as u32, self.image.height() as u32);
+        let all = (0, 0, width, height);
+        Pixels::from_screen(self.image.pixels(), width as usize, all)
+    }
+
+    /// Whether the user stopped it with a button of the system. Windows has none.
+    pub fn is_stopped(&self) -> bool {
+        false
     }
 
     /// Brings the picture up to date. Returns whether it changed.

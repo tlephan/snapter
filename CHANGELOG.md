@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Snapter records videos on the Mac, too:** an area, a window or the whole screen, with the sound the Mac plays, the microphone and the pointer. Cut out what doesn't belong, copy it or save it, all as on Windows. The shortcut is `Control+Shift+5`. If you had 0.9.0, set it yourself: *Settings → Shortcuts*. See *On a Mac* in the README for what macOS asks you to allow.
+
 ## 0.9.0 - 2026-12-25
 
 - **Snapter comes to the Mac,** starting with captures: an area, a window or the whole screen, copied right away and open in the same editor. The shortcuts are `Control+Shift+4`, `3` and `2`. It needs macOS 14 and an Apple chip. Recording and AI agents aren't there yet. See *On a Mac* in the README for the first start.
