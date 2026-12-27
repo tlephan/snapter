@@ -596,15 +596,11 @@ fn navigation_guard() -> tauri::plugin::TauriPlugin<tauri::Wry> {
 
 /// The app's own page: its bundled files, or the Vite dev server in development.
 fn is_app_url(url: &Url) -> bool {
-    let host = url.host_str();
-    match url.scheme() {
-        "tauri" => host == Some("localhost"),
-        "http" | "https" => {
-            host == Some("tauri.localhost")
-                || (tauri::is_dev()
-                    && host == Some("localhost")
-                    && url.port() == Some(DEV_SERVER_PORT))
-        }
+    match (url.scheme(), url.host_str(), url.port()) {
+        ("tauri", Some("localhost"), _) => true,
+        // Every name that ends like this is this computer. With a port, it could be any program's page.
+        ("http" | "https", Some("tauri.localhost"), None) => true,
+        ("http" | "https", Some("localhost"), Some(DEV_SERVER_PORT)) => tauri::is_dev(),
         _ => false,
     }
 }
@@ -657,6 +653,8 @@ mod tests {
             "file:///C:/Users/me/Downloads/page.html",
             "https://example.com/",
             "http://tauri.localhost.example.com/",
+            "http://tauri.localhost:8080/",
+            "https://tauri.localhost:8443/index.html",
             "http://capture.localhost/20261224-153001-000",
             "about:blank",
             "http://localhost:1420/",
