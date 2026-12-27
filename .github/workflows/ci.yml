@@ -177,12 +177,3 @@ jobs:
       # allow it, and say so.
       - name: Test
         run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml -- --show-output
-
-      # Temporary: how far the colors of an exported video are off.
-      - name: Measure
-        if: always()
-        run: |
-          sysctl -n machdep.cpu.brand_string hw.ncpu
-          cargo test --locked --profile ci --lib --manifest-path src-tauri/Cargo.toml export -- --nocapture 2>&1 \
-            | grep -E "MEASURE|^error|test result|panicked" || true
-          exit 1
