@@ -212,9 +212,18 @@ mod tests {
                 let right = light + BRIGHTER;
                 assert!(is_near(row[width / 2 + 8], right) && is_near(row[width - 8], right));
             }
-            for pair in picture[width * height..].chunks(2) {
-                assert!(is_near(pair[0], COLOR[0]) && is_near(pair[1], COLOR[1]));
-            }
+            let colors = picture[width * height..].chunks(2);
+            let wrong: Vec<_> = colors
+                .enumerate()
+                .filter(|(_, pair)| !is_near(pair[0], COLOR[0]) || !is_near(pair[1], COLOR[1]))
+                .map(|(i, pair)| (i % (width / 2), i / (width / 2), pair.to_vec()))
+                .collect();
+            assert!(
+                wrong.is_empty(),
+                "{size:?} at {at}: {} wrong colors, such as {:?}",
+                wrong.len(),
+                &wrong[..wrong.len().min(8)]
+            );
             pictures.push((at, light));
             Ok(())
         })
