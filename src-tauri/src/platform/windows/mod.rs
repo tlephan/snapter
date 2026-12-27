@@ -1,5 +1,6 @@
 //! Windows: Win32 and GDI. See `platform` for what is in here.
 
+pub mod agent;
 pub mod clipboard;
 pub mod overlay;
 pub mod paint;
@@ -11,7 +12,7 @@ pub mod shortcuts;
 
 use std::time::Duration;
 
-use tauri::{AppHandle, Runtime, WebviewWindow};
+use tauri::{AppHandle, Runtime, WebviewWindow, Wry};
 use windows::Win32::Graphics::Dwm::{
     DwmFlush, DwmSetWindowAttribute, DWMWA_TRANSITIONS_FORCEDISABLED,
 };
@@ -30,6 +31,11 @@ pub const KEYBOARD_SETTINGS: &str = "ms-settings:easeofaccess-keyboard";
 /// What the system needs once the app is set up.
 pub fn set_up(_app: &AppHandle) -> tauri::Result<()> {
     Ok(())
+}
+
+/// An app that starts without its window leaves the others alone here.
+pub fn start_quietly(app: tauri::Builder<Wry>) -> tauri::Builder<Wry> {
+    app
 }
 
 /// Tells the system whether the app can end now, if it waits for that: Windows doesn't.

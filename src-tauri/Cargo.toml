@@ -86,6 +86,8 @@ windows = { version = "0.62", features = [
 [target."cfg(target_os = \"macos\")".dependencies]
 block2 = "0.6"
 dispatch2 = "0.3"
+# Who is at the other end of a socket, and where this user's are (platform/macos/agent/pipe.rs).
+libc = "0.2"
 # Its `exception` makes errors of the exceptions that AVFoundation throws (record/media.rs).
 objc2 = { version = "0.6", features = ["exception"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = [

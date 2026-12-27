@@ -85,7 +85,7 @@
 }
 
 [hidden],
-/* What can't be done on a Mac yet (`platform.ts`). */
+/* What is only about Windows (`platform.ts`). */
 :root[data-os="mac"] .windows-only {
   display: none !important;
 }

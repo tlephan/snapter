@@ -7,26 +7,18 @@ use std::ffi::OsString;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{self, BufReader, Read, Write};
-use std::os::windows::ffi::OsStrExt;
-use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::json;
-use windows::core::{HSTRING, PCWSTR, PWSTR};
-use windows::Win32::Foundation::{HANDLE, WAIT_OBJECT_0};
-use windows::Win32::System::Pipes::GetNamedPipeServerProcessId;
-use windows::Win32::System::Threading::{
-    CreateProcessW, WaitForSingleObject, CREATE_BREAKAWAY_FROM_JOB, CREATE_NEW_PROCESS_GROUP,
-    DETACHED_PROCESS, PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
-};
-use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
 
-use super::{pipe, receive, send, user_path, Listed, Picture, Reason, Refusal, Reply, Request};
+use super::{receive, send, Listed, Picture, Reason, Refusal, Reply, Request};
 use super::{FIT, MAX_LIST};
-use crate::cli::{MINIMIZED_FLAG, VERSION};
+use crate::cli::VERSION;
 use crate::library::is_id;
+use crate::platform::agent::pipe::{self, Pipe};
+use crate::platform::agent::{self as system, user_path, APP_ICON, COMPUTER, KEPT_APART};
 use crate::{config, paths};
 
 const NAME: &str = "snapter-cli";
@@ -112,7 +104,7 @@ fn help() -> String {
     format!(
         "\
 {NAME} {VERSION}
-Get screenshots from Snapter, the screenshot app the user has on this Windows computer.
+Get screenshots from Snapter, the screenshot app the user has on this {COMPUTER}.
 For AI agents and scripts.
 
 Usage: {NAME} <command> [options]
@@ -272,16 +264,16 @@ fn carry_out(ask: &Ask) -> Result<String, Refusal> {
     talk(&reach_app()?, ask)
 }
 
-fn talk(mut pipe: &fs::File, ask: &Ask) -> Result<String, Refusal> {
+fn talk(mut pipe: &Pipe, ask: &Ask) -> Result<String, Refusal> {
     if let Request::Pick { .. } = ask.request {
-        let_it_come_to_the_front(pipe);
+        system::let_it_come_to_the_front(pipe);
     }
     let lost = |_| Refusal::failed("Snapter closed before it could answer.");
     send(&mut pipe, &ask.request).map_err(lost)?;
     let mut from = BufReader::new(pipe);
     let reply = receive::<Reply>(&mut from).map_err(|err| match err.kind() {
         io::ErrorKind::InvalidData => Refusal::failed(format!(
-            "Snapter is another version than {NAME}. Quit it from its tray icon and try again."
+            "Snapter is another version than {NAME}. Quit it from {APP_ICON} and try again."
         )),
         _ => lost(err),
     })?;
@@ -305,7 +297,7 @@ fn talk(mut pipe: &fs::File, ask: &Ask) -> Result<String, Refusal> {
 }
 
 /// Connects to the app, after starting it if need be.
-fn reach_app() -> Result<fs::File, Refusal> {
+fn reach_app() -> Result<Pipe, Refusal> {
     // Asked for again each time: when it starts, the app may move the folder of an earlier version.
     let connect = || pipe::connect(&pipe::name_for(&paths::data_root()?));
     match connect() {
@@ -314,31 +306,30 @@ fn reach_app() -> Result<fs::File, Refusal> {
         Err(err) => return Err(unreachable(err)),
     }
     // It would only start to say no.
-    if !config::allows_agents(&paths::data_root()?.join("config.json")) {
+    let data_root = paths::data_root()?;
+    if !config::allows_agents(&data_root.join("config.json")) {
         return Err(Refusal::off());
     }
-    let app = std::env::current_exe()?.with_file_name("snapter.exe");
-    let process = start(&app)
+    let app = system::app()?;
+    let mut started = system::start(&app, &data_root)
         .map_err(|err| Refusal::failed(format!("{} can't be started: {err}", app.display())))?;
-    let has_ended = || {
-        // SAFETY: the handle is open, and this doesn't wait.
-        unsafe { WaitForSingleObject(HANDLE(process.as_raw_handle()), 0) == WAIT_OBJECT_0 }
-    };
-    wait_for_app(connect, has_ended, START_TIMEOUT, HANDOVER_TIMEOUT)
+    wait_for_app(
+        connect,
+        || started.has_ended(),
+        START_TIMEOUT,
+        HANDOVER_TIMEOUT,
+    )
 }
 
 fn unreachable(err: io::Error) -> Refusal {
-    Refusal::failed(format!(
-        "Snapter can't be reached: {err} If this program runs in a sandbox, or Snapter runs as \
-         administrator, Windows keeps them apart."
-    ))
+    Refusal::failed(format!("Snapter can't be reached: {err} {KEPT_APART}"))
 }
 
 /// Tries to `connect` to the app that was just started, until it is there or the time is up. The
 /// app `has_ended` when it left the work to another one.
 fn wait_for_app<T>(
     mut connect: impl FnMut() -> io::Result<T>,
-    has_ended: impl Fn() -> bool,
+    mut has_ended: impl FnMut() -> bool,
     start_timeout: Duration,
     handover_timeout: Duration,
 ) -> Result<T, Refusal> {
@@ -352,70 +343,15 @@ fn wait_for_app<T>(
             Ok(pipe) => return Ok(pipe),
             Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(unreachable(err)),
             Err(_) if ended.is_some_and(|at| at.elapsed() > handover_timeout) => {
-                return Err(Refusal::failed(
+                return Err(Refusal::failed(format!(
                     "Snapter is running, but as an older version or with another data folder. \
-                     Quit it from its tray icon and try again.",
-                ))
+                     Quit it from {APP_ICON} and try again."
+                )))
             }
             Err(_) if started.elapsed() > start_timeout => {
                 return Err(Refusal::failed("Snapter didn't start in time."))
             }
             Err(_) => std::thread::sleep(Duration::from_millis(50)),
-        }
-    }
-}
-
-/// Starts the app in the tray, on its own feet: it goes on running after this program.
-///
-/// `std::process::Command` would let it inherit the pipe that an agent reads our output from.
-/// That pipe would then stay open, and the agent would wait until the app quits.
-fn start(app: &Path) -> windows::core::Result<OwnedHandle> {
-    let program = HSTRING::from(app);
-    // Not the current folder: a program keeps its folder from being moved or deleted.
-    let folder = HSTRING::from(app.parent().unwrap_or(app));
-    let run = |flags: PROCESS_CREATION_FLAGS| {
-        let mut line: Vec<u16> = [b'"'.into()]
-            .into_iter()
-            .chain(app.as_os_str().encode_wide())
-            .chain(format!("\" {MINIMIZED_FLAG}\0").encode_utf16())
-            .collect();
-        let info = STARTUPINFOW {
-            cb: size_of::<STARTUPINFOW>() as u32,
-            ..Default::default()
-        };
-        let mut process = PROCESS_INFORMATION::default();
-        // SAFETY: the texts end with a zero and outlive the call, and the command line may be
-        // written to. Both handles are ours to close.
-        unsafe {
-            CreateProcessW(
-                PCWSTR(program.as_ptr()),
-                Some(PWSTR(line.as_mut_ptr())),
-                None,
-                None,
-                false, // inherit nothing
-                DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | flags,
-                None,
-                PCWSTR(folder.as_ptr()),
-                &info,
-                &mut process,
-            )?;
-            drop(OwnedHandle::from_raw_handle(process.hThread.0));
-            Ok(OwnedHandle::from_raw_handle(process.hProcess.0))
-        }
-    };
-    // Agents often run programs in a job, which ends all of them at once. The app isn't part of
-    // that, unless the job doesn't let it out.
-    run(CREATE_BREAKAWAY_FROM_JOB).or_else(|_| run(PROCESS_CREATION_FLAGS(0)))
-}
-
-/// Windows lets a program take the keyboard only if the one that has it allows that. Without it,
-/// the overlay still tries by itself.
-fn let_it_come_to_the_front(pipe: &fs::File) {
-    let mut process = 0;
-    // SAFETY: the handle is open, and the number is a local.
-    unsafe {
-        if GetNamedPipeServerProcessId(HANDLE(pipe.as_raw_handle()), &mut process).is_ok() {
-            let _ = AllowSetForegroundWindow(process);
         }
     }
 }
@@ -792,9 +728,18 @@ mod tests {
 
     #[test]
     fn arguments_that_are_not_text_are_no_command() {
-        use std::os::windows::ffi::OsStringExt;
-        // Half of a surrogate pair.
-        let odd = || OsString::from_wide(&[0xd800]);
+        #[cfg(windows)]
+        let odd = || {
+            // Half of a surrogate pair.
+            use std::os::windows::ffi::OsStringExt;
+            OsString::from_wide(&[0xd800])
+        };
+        #[cfg(target_os = "macos")]
+        let odd = || {
+            // No letter in UTF-8.
+            use std::os::unix::ffi::OsStringExt;
+            OsString::from_vec(vec![0xff])
+        };
         assert_eq!(parse([odd()]).unwrap_err(), "unknown command '\u{fffd}'");
         assert_eq!(
             parse(["list".into(), "--limit".into(), odd()]).unwrap_err(),
@@ -853,8 +798,8 @@ mod tests {
                 let request: Request = receive(&mut BufReader::new(&client)).unwrap();
                 assert_eq!(request, ask.request);
                 (&client).write_all(reply).unwrap();
-                // Until it is read. It may be gone before that.
-                let _ = client.sync_all();
+                // It may be gone before that.
+                let _ = pipe::wait_until_read(&client);
             });
             talk(&pipe::connect(&name).unwrap(), ask)
         })

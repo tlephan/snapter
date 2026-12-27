@@ -42,20 +42,28 @@ describe("on a Mac", () => {
     expect([held({ metaKey: true }), held({ ctrlKey: true }), held({ metaKey: true, ctrlKey: true })].map(isCommand)).toEqual([true, false, false]);
   });
 
-  it("says nothing about Windows, nor about what can't be done yet", () => {
+  it("says nothing about Windows", () => {
     adapt();
     expect(document.documentElement.dataset.os).toBe("mac");
-    expect(shown()).not.toMatch(/Windows|Ctrl|\bWin\b|\bAlt\b|Print Screen|Recycle|tray|AI agents|snapter-cli/i);
+    expect(shown()).not.toMatch(/Windows|Ctrl|\bWin\b|\bAlt\b|Print Screen|Recycle|tray/i);
     expect(document.getElementById("btn-copy")!.title).toBe("Copy the picture with everything on it (⌘C)");
     expect(document.getElementById("btn-zoom-in")!.title).toBe("Zoom in (⌘+)");
     expect(shown()).toContain("Open at login");
+    expect(shown()).toContain("Let AI agents get your captures");
+    expect(shown()).toContain("Snapter adds a line for snapter-cli to ~/.zprofile. Terminals that are open now find it after you open them again.");
     expect(shown()).toContain("Click one and press the new keys: any key with ⌘, ⌃ or ⌥. Esc cancels.");
   });
 
   it("knows only words that the page still has", () => {
     adapt();
     const windows = html.replace(/\s+/g, " ");
-    for (const phrase of ["Close to tray", "Quit from the tray icon", "Opens quietly in the tray when you sign in", "the Recycle Bin"]) {
+    for (const phrase of [
+      "Close to tray",
+      "Quit from the tray icon",
+      "Opens quietly in the tray when you sign in",
+      "Terminals that are open now find snapter-cli",
+      "the Recycle Bin",
+    ]) {
       expect(windows, phrase).toContain(phrase);
       expect(shown(), phrase).not.toContain(phrase.trim());
     }

@@ -8,7 +8,7 @@ A fast, 100% local screenshot app for Windows and macOS. Press a key, drag over 
 
 Built with **Rust + Tauri 2**. Capturing, recording, picking an area, the clipboard and the files are native Rust; the editor is a dependency-free TypeScript page.
 
-The macOS version is new and gets its features step by step. This page describes Windows; [On a Mac](#on-a-mac) says what is different there.
+It does the same on both systems. This page describes Windows; [On a Mac](#on-a-mac) says what is different there.
 
 ## Features
 
@@ -54,9 +54,7 @@ Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no adm
 
 ## On a Mac
 
-Snapter for macOS takes captures, records videos and has the whole editor. AI agents can't get captures from it yet.
-
-It needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>_aarch64.dmg` and drag Snapter to *Applications*. Three things have to be allowed once:
+Snapter needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<version>_aarch64.dmg` and drag Snapter to *Applications*. Three things have to be allowed once:
 
 1. **The first start.** The app isn't registered with Apple, so macOS refuses to open it. Choose *Open Anyway* in *System Settings → Privacy & Security*.
 2. **The first capture.** Allow Snapter in *System Settings → Privacy & Security → Screen & System Audio Recording*. Then quit it and open it again. macOS may want this again after an update.
@@ -74,6 +72,14 @@ If you had Snapter 0.9.0, the shortcut for recordings is still off: set it in *S
 While a recording runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
 
 In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu bar, and closing the window leaves Snapter running there. Deleted captures go to the Trash. Your captures are in `~/.snapter`.
+
+**The command line** is the same. The program is `/Applications/Snapter.app/Contents/MacOS/snapter`. Open Snapter before you use it: if a terminal starts it, macOS asks for the permission to see the screen for the terminal.
+
+**AI agents** work as [described below](#ai-agents), with three differences:
+
+- *Let AI agents get your captures* puts `snapter-cli` on your PATH with a line in `~/.zprofile`, which zsh reads when you open a terminal. Turning it off takes the line out again, so do that before you delete Snapter. If you use another shell, or Snapter isn't in *Applications*, use the full path: `/Applications/Snapter.app/Contents/MacOS/snapter-cli`.
+- Pictures go to `$TMPDIR/snapter` if there is no `--out`.
+- An agent in a sandbox may not be able to reach Snapter. Allow it to run `snapter-cli` outside of the sandbox.
 
 ## Shortcuts from any app
 

@@ -1,10 +1,10 @@
 //! Lets AI agents and scripts get captures, through the program `snapter-cli`.
 //!
 //! ```text
-//! agent ── runs ──► snapter-cli (`program`) ── named pipe (`pipe`) ──► the app (`server`)
-//!                                                                          │ agent:draw
-//!                                                                          ▼
-//!                                                                 the page draws the picture
+//! agent ── runs ──► snapter-cli (`program`) ── pipe ──► the app (`server`)
+//!                                                           │ agent:draw
+//!                                                           ▼
+//!                                                  the page draws the picture
 //! ```
 //!
 //! - Off until the user turns it on (Settings → AI agents). The app checks that for every request.
@@ -13,13 +13,12 @@
 //!   for the picture as it was captured.
 //! - The app never gets a file path. `snapter-cli` writes the file, with the rights of who runs it.
 //!
-//! On the pipe, a request is one line of JSON and so is its reply. After a [`Reply::Picture`] come
-//! the bytes of the PNG.
+//! The pipe is a named pipe on Windows and a socket on macOS. That, the PATH and how the app is
+//! started are in `platform/…/agent/`. On the pipe, a request is one line of JSON and so is its
+//! reply. After a [`Reply::Picture`] come the bytes of the PNG.
 
-pub mod pipe;
 pub mod program;
 pub mod server;
-pub mod user_path;
 
 use std::io::{self, BufRead, Read, Write};
 
@@ -131,6 +130,17 @@ impl Refusal {
     }
 }
 
+/// Names a data folder in the name of its pipe, where a whole path would be too long.
+pub fn fingerprint(folder: &str) -> String {
+    // FNV-1a: short, and the same in every build, which the standard library's hash isn't.
+    let hash = folder
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+        });
+    format!("{hash:016x}")
+}
+
 /// Writes a message as one line.
 pub fn send(to: &mut impl Write, message: &impl Serialize) -> io::Result<()> {
     // JSON has no line breaks of its own: in texts they are escaped.
@@ -156,6 +166,59 @@ pub fn receive<T: DeserializeOwned>(from: &mut impl BufRead) -> io::Result<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::platform::agent::pipe;
+    use std::path::Path;
+
+    fn scratch_name(name: &str) -> String {
+        pipe::name_for(Path::new(&format!("test-{name}-{}", std::process::id())))
+    }
+
+    #[test]
+    fn only_a_running_app_can_be_reached() {
+        let err = pipe::connect(&scratch_name("nobody")).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        // Nor one that has ended.
+        let name = scratch_name("ended");
+        drop(pipe::Listener::new(&name).unwrap());
+        let err = pipe::connect(&name).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn clients_get_their_own_answers() {
+        let name = scratch_name("echo");
+        let mut listener = pipe::Listener::new(&name).unwrap();
+        assert!(pipe::Listener::new(&name).is_err(), "the name is taken");
+        let server = std::thread::spawn(move || {
+            for _ in 0..8 {
+                let client = listener.accept().unwrap();
+                std::thread::spawn(move || {
+                    let word: String = receive(&mut io::BufReader::new(&client)).unwrap();
+                    // More than the pipe's buffer holds.
+                    (&client)
+                        .write_all(&word.repeat(100_000).into_bytes())
+                        .unwrap();
+                    pipe::wait_until_read(&client).unwrap();
+                });
+            }
+        });
+        let clients: Vec<_> = (0..8)
+            .map(|i| {
+                let name = name.clone();
+                std::thread::spawn(move || {
+                    let mut pipe = pipe::connect(&name).unwrap();
+                    send(&mut pipe, &i.to_string()).unwrap();
+                    let mut answer = String::new();
+                    pipe.read_to_string(&mut answer).unwrap();
+                    assert_eq!(answer, i.to_string().repeat(100_000));
+                })
+            })
+            .collect();
+        for client in clients {
+            client.join().unwrap();
+        }
+        server.join().unwrap();
+    }
 
     #[test]
     fn messages_arrive_as_they_were_sent() {

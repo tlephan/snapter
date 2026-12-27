@@ -3183,6 +3183,7 @@ dependencies = [
  "dispatch2",
  "fern",
  "jpeg-encoder",
+ "libc",
  "log",
  "objc2",
  "objc2-app-kit",

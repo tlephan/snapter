@@ -29,7 +29,7 @@ Snapter is a screenshot app for Windows and macOS with a simple editor, and it r
 └────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-The installer puts a second, small program beside it: `snapter-cli.exe`, for AI agents. It asks the running app through a named pipe (see *Answering an AI agent*).
+The installer puts a second, small program beside it: `snapter-cli.exe`, for AI agents. On a Mac, it is in the app, too (`Snapter.app/Contents/MacOS/`). It asks the running app through a named pipe or a socket (see *Answering an AI agent*).
 
 A second launch is caught by `tauri-plugin-single-instance`: it hands its arguments to the running app and exits. That is also how `snapter --capture` reaches the app.
 
@@ -65,8 +65,8 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `tray.rs` | Tray icon and menu, and the graceful quit request. |
 | `agent/server.rs` | Answers `snapter-cli`: checks that the user allows it, lists captures, has the page draw one, or has the user pick. |
 | `agent/program.rs` | `snapter-cli` itself (`src/bin/snapter-cli.rs`): arguments, help, exit codes, starting the app, and writing the PNG file. |
-| `agent/mod.rs`, `agent/pipe.rs` | The messages between the two, and the named pipe they go through. |
-| `agent/user_path.rs` | Puts the program's folder on the user's PATH, and takes it off again. |
+| `agent/mod.rs` | The messages between the two. |
+| `platform/…/agent/` | How they reach each other: the named pipe or the socket that the messages go through (`pipe.rs`), and starting the app (`mod.rs`). Also puts the program's folder on the user's PATH, and takes it off again (`user_path.rs`). |
 | `platform/macos/quit.rs` | Has macOS wait until everything is saved, when it wants the app to quit. |
 | `cli.rs`, `paths.rs`, `logs.rs`, `window_state.rs`, `error.rs` | Arguments; the data folder and atomic writes; one log per day, kept for 14 days; window placement and theme; `AppError`. |
 
@@ -86,14 +86,14 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `view.ts` | Zoom and position of the picture. |
 | `filmstrip.ts` | The captures on the left or along the bottom (`capturesPosition` in the settings), which can be hidden (`showCaptures`), and *All captures*. Loads 60 at a time. The page is the same for both places; only the styles differ (`.captures-left`). |
 | `settings.ts`, `shortcuts.ts`, `ui.ts`, `time.ts`, `icons.ts` | The Settings dialog; reading a key press, into a shortcut or as one of the app's own keys on any keyboard; messages; dates; icons. |
-| `platform.ts` | What is different on a Mac: Command for Ctrl, a few words, and hiding what it can't do yet (`.windows-only`). |
+| `platform.ts` | What is different on a Mac: Command for Ctrl, a few words, and hiding what is only about Windows (`.windows-only`). |
 | `api.ts`, `types.ts` | One typed function per command, and the types shared with Rust. |
 
 `*.test.ts` files test the module next to them. The ones that need a page start with `// @vitest-environment happy-dom` and load the real `index.html` through `test-page.ts`.
 
 ## Two systems
 
-`platform/mod.rs` lists what each system has to provide, and picks `windows/` or `macos/` when the app is compiled. Everything else is shared: what the pointer means while picking (`select.rs`), what the overlay shows (`look.rs`), the library, the settings and the page. macOS gets its features one after the other. `agent/` is still Windows code, so `platform/macos/` has a stand-in of the same name that does nothing, and the page hides its controls.
+`platform/mod.rs` lists what each system has to provide, and picks `windows/` or `macos/` when the app is compiled. Everything else is shared: what the pointer means while picking (`select.rs`), what the overlay shows (`look.rs`), the library, the settings, what AI agents can ask for and the page.
 
 What is different on a Mac:
 
@@ -107,6 +107,8 @@ What is different on a Mac:
 - **The clipboard** gets the image as PNG, marked for this Mac only: Universal Clipboard would hand it to other devices.
 - **Deleting** goes to the Trash. **The tray** is an icon in the menu bar, and a click opens its menu. A capture from there waits a moment (`MENU_FADE`), or the menu would be in it.
 - **Quitting** from the app's menu, with Command+Q or from the icon in the menu bar goes through `tray::request_quit`. For *Quit* in the Dock, logging out and shutting down, AppKit asks the app's delegate (`applicationShouldTerminate`). That is Tauri's, which doesn't know the question, so `quit.rs` adds the method to it. It has AppKit wait, asks the page to save as always, and answers when the page is done. If the page can't quit yet, because something can't be saved or a file is still being made, the answer is no: the user sees why, and a log out is stopped.
+- **The hidden window.** WebKit suspends a page that hasn't been seen for some minutes, and then no agent would get a picture. `backgroundThrottling` in `tauri.conf.json` turns that off. When the app starts without its window, it doesn't become the active one (`start_quietly`): the keyboard would go nowhere.
+- **AI agents** reach the app through a socket in the folder that macOS keeps for the user's caches (`/var/folders/…/C/`). It isn't in the data folder, because the Finder can't copy a socket, and people copy that folder to back it up. The file stays when the app crashes, so a lock beside it tells whether an app is there. `snapter-cli` has macOS open the app (`/usr/bin/open`) rather than starting it itself. Otherwise macOS would take the app for a part of the terminal, which would then need the permission to see the screen. The PATH is a line in `~/.zprofile`, and only for an app in *Applications*.
 - **The installer** is a `.dmg` for Apple chips (`tauri.macos.conf.json`). It has no signature that Apple knows, so macOS refuses the first start until the user allows it, and may ask for the screen again after an update.
 
 ## Key flows
@@ -154,7 +156,7 @@ They go one at a time, oldest first, the same way as when the user deletes one (
 
 ### Answering an AI agent
 
-1. `snapter-cli` connects to the pipe. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
+1. `snapter-cli` connects to the pipe, which is a socket on a Mac. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
 2. `agent/server.rs` answers each connection on a thread of its own. It checks *Settings → AI agents* for every request. Pictures are drawn one after the other, however many are asked for at once.
 3. For a capture, it emits `agent:draw`. The page draws it with `render.ts` → `flatten` and sends the pixels back (`drawn`), so an agent sees what *Copy* would give. This leaves the open capture, and what is being typed on it, alone. After a start it first waits until the page is ready. If some of the edits can't be read, the agent gets an error instead, also for the open capture: a blur may be missing. Which capture is open (`open`) only the page knows, so it says so with every change (`capture_opened`), the first time before it is ready.
 4. For `pick`, it runs the overlay, with a hint that says who asks. The capture goes to the library, but not to the clipboard or the editor.
@@ -203,7 +205,7 @@ There is no database: the folders are the list, and their names sort by time. A 
 - The page can call only the commands in `commands.rs`, plus listen to events (`capabilities/default.json`). It can't name files: captures are addressed by id, pictures on a canvas by a name that `is_picture` checks, and *Save* gets its path from the Windows dialog in Rust.
 - The CSP allows only the app's own scripts, styles, previews and recordings (`media-src` names nothing but the app's own scheme). The navigation guard keeps the window on the app's own page.
 - Images opened or pasted are decoded by the webview, in its sandbox. Rust decodes only its own `image.png` files, with a size limit, and passes a canvas's pictures on to the webview as they are.
-- AI agents are let in by the user (`agentAccess`, off by default). They get the finished picture, never `image.png`, and window titles only when they ask for them. The pipe accepts only the same Windows user and no other computers, and `snapter-cli` checks that the pipe belongs to that user: another one could have made it first, and answer with anything. The app gets no file path from it: `snapter-cli` writes the file. This keeps an agent from getting more than the user expects; it can't keep out a program that reads the user's files itself.
+- AI agents are let in by the user (`agentAccess`, off by default). They get the finished picture, never `image.png`, and window titles only when they ask for them. The pipe accepts only the same Windows user and no other computers, and `snapter-cli` checks that the pipe belongs to that user: another one could have made it first, and answer with anything. On a Mac, the socket is in a folder that only the user can open, and both ends ask macOS which user is at the other one. The app gets no file path from it: `snapter-cli` writes the file. This keeps an agent from getting more than the user expects; it can't keep out a program that reads the user's files itself.
 - The microphone is off until the user turns it on, and the bar says so before every recording. Nothing is recorded before *Record* and the countdown, or during a pause. Agents can't start a recording or get one.
 - What goes on the clipboard is marked as not to be uploaded (`CanUploadToCloudClipboard`), because Windows can sync the clipboard to other devices. The clipboard history is local and still gets it.
 - Captures are not encrypted. They are as private as the user's Windows account.
@@ -211,9 +213,9 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders. The parts that both systems share are tested on both; the video is written, cut and read back with the encoders of each. Where the system lets the tests see the screen, a second of it is recorded, too. On a Mac: cutting out of pictures of two screens with different scaling, what keys and the pointer do on the overlay, and what the magnifier shows, without the screen itself.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders. The parts that both systems share are tested on both; the video is written, cut and read back with the encoders of each. Where the system lets the tests see the screen, a second of it is recorded, too. On a Mac: cutting out of pictures of two screens with different scaling, what keys and the pointer do on the overlay, what the magnifier shows, the frame of a recording across two screens and the pictures put together from both, without the screen itself; the line in `~/.zprofile`, with a real zsh in a scratch folder; and that AppKit's question about quitting gets to `quit.rs`.
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
-- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running. On a Mac also: the questions for the screen and the microphone, the overlay and the recording bar over a program in full screen, and that the keyboard goes back to that program.
+- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running. On a Mac also: the questions for the screen and the microphone, the overlay and the recording bar over a program in full screen, that the keyboard goes back to that program, a recording across two screens, *Quit* in the Dock and logging out right after drawing something, and an agent that asks for a capture when the window has been closed for ten minutes.
 
 GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. A Mac (`macos-latest`) lints and tests the same code for macOS. Those are four jobs that run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installers for Windows (with MSVC) and macOS at the same time, by hand or for a version tag, and runs the jobs of `ci.yml` beside them. For a tag, a draft release gets both installers if everything succeeded. Every push to `main` keeps the compiled dependencies of the checks for the next runs; those of the installers are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 
@@ -224,5 +226,4 @@ GitHub runs both kinds of tests, the lints and the format check for every pull r
 - **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
 - **A command-line option:** `cli.rs` (parser, help and tests) and the README.
 - **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.
-- **A feature that macOS lacks:** AI agents need another way to connect than a named pipe. Then the stand-in `platform/macos/agent.rs` goes, and so does its `windows-only` in `index.html`.
 - **Another system:** a module in `platform/` with everything that `platform/mod.rs` lists. `lib.rs` refuses to compile elsewhere until it exists.

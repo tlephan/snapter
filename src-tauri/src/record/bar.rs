@@ -66,7 +66,9 @@ pub trait Model {
     fn press(&mut self, action: Action);
     /// Called all the time. Returns whether it is over, and the bar can go.
     fn tick(&mut self) -> bool;
-    /// Windows shuts down: completes the file now, whatever the user was doing.
+    /// Windows shuts down: completes the file now, whatever the user was doing. macOS asks the app to
+    /// quit instead, which completes the file, too.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     fn end_now(&mut self);
     /// What became of it, and whether the user doesn't want it. None: they never began.
     fn outcome(self: Box<Self>) -> AppResult<Option<(Finished, bool)>>;
