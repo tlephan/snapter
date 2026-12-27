@@ -3,6 +3,7 @@
 //!
 //! - `screen`       a picture of the screens (`Snapshot`), the monitors and the windows on them
 //! - `overlay`      shows that picture and lets the user pick (`select`)
+//! - `record`       what a recording needs: the pictures, the sound, the files, and the bar's windows
 //! - `clipboard`    puts an image or a file on the clipboard
 //! - `recycle`      moves a folder to the Recycle Bin or the Trash, or leaves it
 //! - `save_dialog`  asks where to save a file
@@ -13,7 +14,7 @@
 //! such coordinates when screens have different scaling: see `macos/screen.rs`.
 //!
 //! macOS gets its features one after the other. What it doesn't have yet is Windows code outside of
-//! this module (`record/`, `agent/`), and `macos/` has something of the same name in its place.
+//! this module (`agent/`), and `macos/` has something of the same name in its place.
 
 #[cfg(target_os = "macos")]
 mod macos;

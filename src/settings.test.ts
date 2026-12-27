@@ -89,7 +89,7 @@ describe("the dialog", () => {
     useMac();
     make();
     expect(listed()).toContain("⌘Z / ⌘Y");
-    expect(listed(), "there are no recordings yet").not.toContain("I / O");
+    expect(listed()).toContain("I / O");
   });
 
   it("opens once, and closes with its button or a click beside it", () => {

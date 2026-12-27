@@ -3,54 +3,12 @@
 //!
 //! Windows can convert too, but it doesn't say with which formula, and with the wrong one colors
 //! look a little off. This is the one for HD video (BT.709, limited range), and the file says so.
+//! macOS uses the same one, and does it by itself.
 
 use std::thread;
 
-use crate::capture::Rect;
-
-/// H.264 as every player can show it: at most 4096 × 2304, in either direction.
-const MAX_LONG: u32 = 4096;
-const MAX_SHORT: u32 = 2304;
-/// Hardware encoders refuse less than about 145 × 49.
-const MIN_SIDE: i32 = 160;
 /// With fewer pixels than this, starting threads takes longer than it saves.
 const WORTH_THREADS: usize = 400_000;
-
-/// What is recorded when the user picks `picked`: the part on the screens (`everything`), not too
-/// small, and with even sides, because color goes by two pixels.
-pub fn area_to_record(picked: Rect, everything: Rect) -> Option<Rect> {
-    let r = picked.intersect(&everything);
-    if r.is_empty() {
-        return None;
-    }
-    // Makes a side long enough around its middle, without leaving the screens.
-    let side = |start: i32, length: i32, from: i32, all: i32| {
-        let new = length.max(MIN_SIDE).min(all) & !1;
-        let start = if length < new {
-            start - (new - length) / 2
-        } else {
-            start
-        };
-        (start.clamp(from, from + all - new), new)
-    };
-    let (x, width) = side(r.x, r.width, everything.x, everything.width);
-    let (y, height) = side(r.y, r.height, everything.y, everything.height);
-    Some(Rect::new(x, y, width, height)).filter(|r| !r.is_empty())
-}
-
-/// The size of the video of an area.
-pub fn video_size(width: u32, height: u32) -> (u32, u32) {
-    let (long, short) = (width.max(height), width.min(height));
-    let scale = f64::min(
-        f64::from(MAX_LONG) / f64::from(long),
-        f64::from(MAX_SHORT) / f64::from(short),
-    );
-    if scale >= 1.0 {
-        return (width, height);
-    }
-    let side = |length: u32| ((f64::from(length) * scale) as u32 & !1).max(2);
-    (side(width), side(height))
-}
 
 /// Bytes of an NV12 picture.
 pub fn size_of_picture(width: u32, height: u32) -> usize {
@@ -256,38 +214,5 @@ mod tests {
         assert_eq!(out[..40], out[40 * 19..40 * 20]);
         let out = convert(&[0x12_3456; 60 * 40], (60, 40), (40, 20));
         assert!(out[..800].iter().all(|y| *y == out[0]));
-    }
-
-    #[test]
-    fn an_area_becomes_one_that_can_be_recorded() {
-        let everything = Rect::new(-1000, 0, 3000, 1001);
-        let area = |x, y, w, h| area_to_record(Rect::new(x, y, w, h), everything);
-        assert_eq!(area(10, 20, 400, 300), Some(Rect::new(10, 20, 400, 300)));
-        assert_eq!(area(10, 20, 401, 303), Some(Rect::new(10, 20, 400, 302)));
-        // A click on a button is a small window: it gets some room around it.
-        assert_eq!(area(500, 500, 20, 10), Some(Rect::new(430, 425, 160, 160)));
-        assert_eq!(
-            area(-1000, 995, 9, 6),
-            Some(Rect::new(-1000, 841, 160, 160))
-        );
-        // Partly off the screens, or not on them at all.
-        assert_eq!(
-            area(1800, 0, 900, 1001),
-            Some(Rect::new(1800, 0, 200, 1000))
-        );
-        assert_eq!(area(2000, 0, 900, 900), None);
-        let tiny = Rect::new(0, 0, 101, 1);
-        assert_eq!(area_to_record(tiny, tiny), None);
-    }
-
-    #[test]
-    fn a_video_is_as_large_as_players_can_show() {
-        assert_eq!(video_size(1920, 1080), (1920, 1080));
-        assert_eq!(video_size(3840, 2160), (3840, 2160));
-        assert_eq!(video_size(2160, 3840), (2160, 3840));
-        assert_eq!(video_size(5120, 1440), (4096, 1152));
-        assert_eq!(video_size(5120, 2880), (4096, 2304));
-        assert_eq!(video_size(1000, 6000), (682, 4096));
-        assert_eq!(video_size(20_000, 4), (4096, 2));
     }
 }

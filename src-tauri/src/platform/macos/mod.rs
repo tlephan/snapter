@@ -1,5 +1,5 @@
-//! macOS: ScreenCaptureKit for the pictures, AppKit for the overlay. See `platform` for what is in
-//! here. It needs macOS 14 (`tauri.macos.conf.json`).
+//! macOS: ScreenCaptureKit for the pictures, AVFoundation for the videos, AppKit for the overlay and
+//! the recording bar. See `platform` for what is in here. It needs macOS 14 (`tauri.macos.conf.json`).
 //!
 //! Windows and menus may only be touched on the main thread, which is the app's. What is asked for
 //! on another one is handed over, and that thread waits for the answer.
@@ -11,6 +11,7 @@ pub mod agent;
 pub mod clipboard;
 mod menu;
 pub mod overlay;
+mod paint;
 pub mod record;
 pub mod recycle;
 pub mod save_dialog;
@@ -22,8 +23,6 @@ use std::time::Duration;
 use objc2_app_kit::{NSWindow, NSWindowAnimationBehavior};
 use tauri::{AppHandle, Runtime, WebviewWindow};
 
-/// Whether videos can be recorded.
-pub const CAN_RECORD: bool = false;
 /// Whether a click on the tray icon opens its menu, instead of the window.
 pub const TRAY_OPENS_MENU: bool = true;
 /// How long that menu may still be seen after a click in it. A capture must not have it.

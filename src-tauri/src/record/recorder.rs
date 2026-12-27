@@ -5,25 +5,16 @@ use std::path::Path;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::time::{Duration, Instant};
 
-use windows::core::HSTRING;
-use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-use windows::Win32::System::Power::{
-    SetThreadExecutionState, ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED,
-};
-
 use super::clock::{self, Clock, Time, SECOND};
-use super::frames::Screen;
-use super::media::{Buffer, Com, Writer, FPS, FRAME};
-use super::nv12::{self, Converter};
 use super::sound::{self, Kind, Mixer, Source};
-use crate::capture::Rect;
-use crate::error::AppResult;
+use super::video::{Area, FPS, FRAME};
+use crate::error::{AppError, AppResult};
 use crate::pixels::Pixels;
+use crate::platform::record::{self as system, Picture, Screen, Writer};
 use crate::platform::see_real_pixels;
 
-/// With more pictures than this waiting for the encoder, some are left out: the computer can't
-/// keep up, and they would fill the memory.
-const MAX_BACKLOG: u64 = 20;
+/// How long the encoder may take before there is room for another picture.
+const PATIENCE: Duration = Duration::from_secs(30);
 /// The recording ends before the disk is full: a file that can't be completed can't be played.
 const MIN_FREE: u64 = 300 * 1024 * 1024;
 /// The recorder looks at the screen many times a second. If it didn't for this long, the computer
@@ -95,21 +86,18 @@ pub struct Recorded {
 /// Records until the user stops it. None: they changed their mind before it began.
 pub fn record(
     path: &Path,
-    area: Rect,
+    area: &Area,
     options: Options,
     line: &Line,
 ) -> AppResult<Option<Recorded>> {
-    let _com = Com::new()?;
-    let _awake = Awake::keep();
+    let _thread = system::Thread::set_up()?;
+    let _awake = system::Awake::keep();
     see_real_pixels();
     let (mixer, mut problem) = open_sound(options);
-    let from = (area.width as u32, area.height as u32);
-    let size = nv12::video_size(from.0, from.1);
+    let size = area.video();
     let mut recorder = Recorder {
-        screen: Screen::new(area, options.pointer)?,
-        converter: Converter::new(from, size),
-        size,
-        writer: Writer::create(path, size, !mixer.sources.is_empty())?,
+        screen: Screen::new(area, size, options.pointer)?,
+        writer: Writer::create(path, size, !mixer.sources.is_empty(), true)?,
         mixer,
         clock: Clock::default(),
         picture: None,
@@ -124,7 +112,14 @@ pub fn record(
         let now = clock::now();
         leave_out_sleep(&mut recorder.clock, last, now);
         last = now;
-        match line.wished() {
+        // macOS has a button of its own that ends it.
+        let wished = match line.wished() {
+            wished if !recorder.screen.is_stopped() => wished,
+            Wish::Prepare => Wish::Cancel,
+            Wish::Run | Wish::Pause => Wish::Stop,
+            wished => wished,
+        };
+        match wished {
             Wish::Prepare => {
                 std::thread::sleep(Duration::from_millis(5));
                 continue;
@@ -137,7 +132,6 @@ pub fn record(
                 recorder.clock.pause(now);
             }
         }
-        let is_over = line.wished() == Wish::Stop;
         if let Err(err) = recorder.step(now) {
             // What there is by now is worth keeping, if there is anything.
             log::error!("the recording broke off: {err}");
@@ -149,16 +143,13 @@ pub fn record(
         }
         line.elapsed
             .store(recorder.clock.elapsed(now), Ordering::SeqCst);
-        first.get_or_insert_with(|| {
-            let all = (0, 0, from.0, from.1);
-            Pixels::from_screen(recorder.screen.pixels(), from.0 as usize, all)
-        });
-        if is_over {
+        first.get_or_insert_with(|| recorder.screen.image());
+        if wished == Wish::Stop {
             break;
         }
         if looked.elapsed() > Duration::from_secs(2) {
             looked = Instant::now();
-            if free_space(path).is_some_and(|free| free < MIN_FREE) {
+            if system::free_space(path).is_some_and(|free| free < MIN_FREE) {
                 problem =
                     Some("The recording ended early, because the disk is nearly full.".into());
                 recorder.clock.pause(clock::now());
@@ -179,6 +170,7 @@ pub fn record(
 /// The clock of Windows goes on while the computer sleeps. Nothing was recorded then, so it counts
 /// as a pause since the `last` time the recorder ran: otherwise the next step would make hours of
 /// silence at once, which don't fit in the memory. If the clock ran, it is `run` again after this.
+/// The clock of macOS stands still meanwhile, so there is nothing to leave out.
 fn leave_out_sleep(clock: &mut Clock, last: Time, now: Time) {
     if clock.is_running() && now - last > ASLEEP {
         log::info!("left {} s out of the recording", (now - last) / SECOND);
@@ -188,13 +180,11 @@ fn leave_out_sleep(clock: &mut Clock, last: Time, now: Time) {
 
 struct Recorder {
     screen: Screen,
-    converter: Converter,
-    size: (u32, u32),
     writer: Writer,
     mixer: Mixer,
     clock: Clock,
     /// The last one written. While nothing changes on the screen, it is written again.
-    picture: Option<Buffer>,
+    picture: Option<Picture>,
     /// The number of the next one.
     next: i64,
     left_out: u64,
@@ -211,15 +201,16 @@ impl Recorder {
         let elapsed = self.clock.elapsed(now);
         let due = elapsed * FPS / SECOND;
         if due >= self.next && (self.clock.is_running() || self.next == 0) {
-            if self.writer.backlog() > MAX_BACKLOG {
+            if self.next == 0 {
+                // A video has to begin with a picture.
+                wait_for_encoder(&self.writer)?;
+            }
+            if self.writer.is_behind() {
+                // The computer can't keep up, and they would fill the memory.
                 self.left_out += 1;
             } else {
                 if self.screen.refresh() || self.picture.is_none() {
-                    let (width, height) = self.size;
-                    let pixels = self.screen.pixels();
-                    let converter = &mut self.converter;
-                    let length = nv12::size_of_picture(width, height);
-                    self.picture = Some(Buffer::new(length, |to| converter.convert(pixels, to))?);
+                    self.picture = Some(self.screen.picture()?);
                 }
                 if let Some(picture) = &self.picture {
                     let length = time_of(due + 1) - time_of(due);
@@ -255,7 +246,10 @@ impl Recorder {
         if let Some(picture) = &self.picture {
             // Sound is encoded in blocks, and ends a little later. A player that goes to a place
             // where there is only sound shows some picture from before.
-            self.writer.write_picture(picture, length, FRAME)?;
+            match wait_for_encoder(&self.writer) {
+                Ok(()) => self.writer.write_picture(picture, length, FRAME)?,
+                Err(err) => log::warn!("the last picture is missing: {err}"),
+            }
         }
         if self.left_out > 0 {
             log::warn!("{} pictures were left out", self.left_out);
@@ -263,6 +257,20 @@ impl Recorder {
         self.writer.finish()?;
         Ok(length)
     }
+}
+
+/// Waits until the encoder takes another picture.
+pub fn wait_for_encoder(writer: &Writer) -> AppResult<()> {
+    let started = Instant::now();
+    while writer.is_behind() {
+        if started.elapsed() > PATIENCE {
+            return Err(AppError::Unavailable(
+                "The video encoder doesn't go on.".into(),
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    Ok(())
 }
 
 /// The devices that are to be heard, and what to tell the user about those that can't be.
@@ -284,47 +292,14 @@ fn open_sound(options: Options) -> (Mixer, Option<String>) {
             }
         }
     }
-    let problem = (!missing.is_empty()).then(|| {
-        format!(
-            "Windows didn't let Snapter record {}, so it is missing.",
-            missing.join(" and ")
-        )
-    });
+    let problem = (!missing.is_empty()).then(|| system::why_silent(&missing));
     (mixer, problem)
-}
-
-/// Keeps the screen from turning off while nobody touches the computer.
-struct Awake;
-
-impl Awake {
-    fn keep() -> Self {
-        // SAFETY: a plain call, for this thread. Undone in `drop`.
-        unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED)
-        };
-        Self
-    }
-}
-
-impl Drop for Awake {
-    fn drop(&mut self) {
-        // SAFETY: a plain call.
-        unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
-    }
-}
-
-/// Bytes left on the disk of `path`.
-fn free_space(path: &Path) -> Option<u64> {
-    let folder = HSTRING::from(path.parent()?.as_os_str());
-    let mut free = 0;
-    // SAFETY: both outlive the call.
-    unsafe { GetDiskFreeSpaceExW(&folder, Some(&mut free), None, None) }.ok()?;
-    Some(free)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::Rect;
 
     #[test]
     fn the_recorder_hears_what_is_wished_for() {
@@ -369,8 +344,9 @@ mod tests {
     #[test]
     fn knows_how_much_room_there_is() {
         let file = std::env::temp_dir().join("any.mp4");
-        assert!(free_space(&file).unwrap() > 0);
-        assert_eq!(free_space(Path::new("Z:\\no\\such\\folder\\x.mp4")), None);
+        assert!(system::free_space(&file).unwrap() > 0);
+        let nowhere = std::env::temp_dir().join("no such folder/x.mp4");
+        assert_eq!(system::free_space(&nowhere), None);
     }
 
     #[test]
@@ -378,6 +354,62 @@ mod tests {
         assert_eq!(
             (time_of(0), time_of(30), time_of(45)),
             (0, SECOND, SECOND * 3 / 2)
+        );
+    }
+
+    /// Also needs the encoders, and to be allowed to see the screen. What is in this corner of it
+    /// goes nowhere.
+    #[test]
+    fn records_the_screen_until_the_user_stops_it() {
+        if let Err(err) = system::tests::can_record() {
+            eprintln!("not tested: {err}");
+            return;
+        }
+        let path = std::env::temp_dir().join(format!("snapter-screen-{}.mp4", std::process::id()));
+        let picked = Rect::new(0, 0, 320, 200);
+        see_real_pixels();
+        let (within, step) = system::screen_of(picked);
+        let area = Area::of(picked, within, step).unwrap();
+        let options = Options {
+            sound: false,
+            microphone: false,
+            pointer: true,
+        };
+        let line = Line::default();
+        let recorded = std::thread::scope(|scope| {
+            let recorder = scope.spawn(|| record(&path, &area, options, &line));
+            line.wish(Wish::Run);
+            let started = Instant::now();
+            while line.elapsed() < SECOND && !recorder.is_finished() {
+                assert!(started.elapsed() < Duration::from_secs(20));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            line.wish(Wish::Stop);
+            recorder.join().unwrap()
+        });
+        let recorded = recorded.unwrap().unwrap();
+        assert_eq!(recorded.problem, None);
+        assert!((SECOND..2 * SECOND).contains(&recorded.length));
+        let first = &recorded.first;
+        assert_eq!((first.width, first.height), area.pixels);
+
+        let _thread = system::Thread::set_up().unwrap();
+        let reader = system::Reader::open(&path, area.video()).unwrap();
+        assert!(!reader.has_sound);
+        reader.seek(&(0..Time::MAX)).unwrap();
+        let mut shown = Vec::new();
+        while let Some((_, at)) = reader.next(system::Track::Pictures).unwrap() {
+            shown.push(at.start);
+        }
+        drop(reader);
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(shown[0], 0);
+        assert!(shown.is_sorted());
+        // A slow computer may leave some out.
+        let all = recorded.length * FPS / SECOND + 1;
+        assert!(
+            (all / 2..=all + 1).contains(&(shown.len() as i64)),
+            "{shown:?}"
         );
     }
 }

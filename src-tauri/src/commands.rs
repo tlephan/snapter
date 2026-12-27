@@ -138,7 +138,7 @@ pub fn capture(app: AppHandle, mode: Mode, delay_seconds: u64) {
 /// Starts a recording from the app's window, which hides first, or ends the one there is.
 #[tauri::command]
 pub fn record_video(app: AppHandle) {
-    record::toggle(&app, true);
+    record::toggle(&app, record::Origin::Window);
 }
 
 #[tauri::command]

@@ -49,11 +49,9 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             &format!("Capture in {seconds} seconds"),
         )?)?;
     }
-    if platform::CAN_RECORD {
-        let record = item(MENU_RECORD, RECORD)?;
-        menu.append_items(&[&PredefinedMenuItem::separator(app)?, &record])?;
-        app.manage(RecordItem(record));
-    }
+    let record = item(MENU_RECORD, RECORD)?;
+    menu.append_items(&[&PredefinedMenuItem::separator(app)?, &record])?;
+    app.manage(RecordItem(record));
     menu.append_items(&[
         &PredefinedMenuItem::separator(app)?,
         &item(MENU_OPEN, "Open Snapter")?,
@@ -67,7 +65,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id().as_ref() {
             MENU_OPEN => reveal_main_window(app),
             MENU_QUIT => request_quit(app),
-            MENU_RECORD => record::toggle(app, true),
+            MENU_RECORD => record::toggle(app, record::Origin::Menu),
             other => {
                 if let Some((mode, delay)) = capture_of(other) {
                     let delay = delay.max(platform::MENU_FADE);

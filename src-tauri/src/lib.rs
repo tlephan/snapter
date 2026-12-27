@@ -5,8 +5,9 @@
 //!   - `select`     what the pointer selects (pure logic)
 //!   - `look`       what the overlay shows, and where (pure logic)
 //! - `platform`     what differs between Windows and macOS: the screens, the overlay to pick an area
-//!   on, the clipboard, the Recycle Bin, the "Save as" dialog and the default shortcuts
-//! - `record`       records an area as a video, with sound (Windows only so far)
+//!   on, the pictures, sound and files of a recording, the clipboard, the Recycle Bin, the "Save as"
+//!   dialog and the default shortcuts
+//! - `record`       records an area as a video, with sound
 //! - `pixels`       an image in memory: PNG, JPEG, clipboard bitmap, previews
 //! - `library`      the captures on disk, one folder each
 //! - `save_dialog`  what is saved to a file, and its name
@@ -20,7 +21,7 @@
 //! - `agent`        gives captures to AI agents, through the program `snapter-cli` (Windows only so
 //!   far)
 
-// Shared code that only recording and AI agents use, which aren't on macOS yet.
+// Some of what is shared is only used on Windows, or by AI agents, which aren't on macOS yet.
 #![cfg_attr(target_os = "macos", allow(dead_code))]
 
 #[cfg(not(any(windows, target_os = "macos")))]
@@ -38,7 +39,6 @@ mod logs;
 mod paths;
 mod pixels;
 mod platform;
-#[cfg(windows)]
 mod record;
 mod save_dialog;
 mod shortcuts;
@@ -62,7 +62,7 @@ use crate::library::Library;
 use crate::paths::AppPaths;
 use crate::pixels::Pixels;
 #[cfg(target_os = "macos")]
-use crate::platform::{agent, record};
+use crate::platform::agent;
 
 pub const MAIN_WINDOW: &str = "main";
 /// Port of the Vite dev server (`build.devUrl` in tauri.conf.json).
@@ -282,7 +282,7 @@ pub fn run_cli() -> std::process::ExitCode {
 fn obey(app: &AppHandle, command: cli::Command) {
     match command {
         cli::Command::Capture(mode) => capture::start(app, capture::Request::now(mode)),
-        cli::Command::Record => record::toggle(app, false),
+        cli::Command::Record => record::toggle(app, record::Origin::Elsewhere),
         cli::Command::Open { minimized: false } => reveal_main_window(app),
         _ => {}
     }

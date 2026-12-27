@@ -13,10 +13,6 @@ const MAC_WORDS: readonly (readonly [string, string])[] = [
   ["Quit from the tray icon", "Quit from the icon in the menu bar"],
   ["Start with Windows", "Open at login"],
   ["Opens quietly in the tray when you sign in", "Opens quietly in the menu bar"],
-  // There are no recordings yet.
-  ["Every capture and recording is", "Every capture is"],
-  ["the original picture or video", "the original picture"],
-  ["Recordings, too. ", ""],
 ];
 
 /** A text of the window in the words of this system. */

@@ -1,23 +1,24 @@
 //! Recording the screen as a video: pick an area, choose what is to be heard, and record until the
 //! user stops it. The recording goes to the library, like a capture.
 //!
-//! - `bar`       the bar with the buttons, the frame and the countdown
+//! - `bar`       what is on the bar with the buttons (pure)
 //! - `recorder`  the loop that looks at the screen and writes the file
-//! - `frames`    the pictures of the screen
-//! - `sound`     what the computer plays and the microphone hears
+//! - `sound`     what the computer plays and the microphone hears, put in its place and mixed
+//! - `video`     which part of the screens is recorded, and what the video is like (pure)
 //! - `nv12`      the pictures as an encoder takes them (pure)
 //! - `clock`     the time without the pauses (pure)
-//! - `media`     MP4 files, with Windows' own encoders
 //! - `export`    a recording without what was cut out
+//!
+//! What the system does is in `platform/…/record/`: the windows of the bar, the pictures of the
+//! screen, the sound devices, and MP4 files.
 
-mod bar;
-mod clock;
+pub mod bar;
+pub mod clock;
 mod export;
-mod frames;
-mod media;
-mod nv12;
-mod recorder;
-mod sound;
+pub mod nv12;
+pub mod recorder;
+pub mod sound;
+pub mod video;
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
@@ -27,17 +28,18 @@ use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::capture::{self, Captured, Rect, Stored};
+use crate::capture::{self, Captured, Stored};
 use crate::config::Settings;
 use crate::error::{AppError, AppResult};
 use crate::library::{CaptureInfo, Kind};
-use crate::platform::screen::all_screens;
+use crate::platform::record as system;
 use crate::platform::{self, clipboard};
 use crate::tray;
 use crate::{reveal_main_window, AppState};
 use bar::{Action, Model, Phase, View};
 use clock::SECOND;
 use recorder::{Line, Options, Recorded, Wish};
+use video::Area;
 
 /// The settings were changed from the recording bar.
 const EVENT_SETTINGS: &str = "settings:changed";
@@ -49,7 +51,7 @@ const EVENT_FAILED: &str = "recording:failed";
 const EVENT_PROGRESS: &str = "recording:progress";
 
 const COUNTDOWN: Duration = Duration::from_secs(3);
-/// How long Windows' shutdown may wait for the file to be completed. After five seconds it asks
+/// How long the shutdown of Windows may wait for the file to be completed. After five seconds it asks
 /// the user whether to stop the app.
 const SHUTDOWN_PATIENCE: Duration = Duration::from_secs(4);
 
@@ -63,9 +65,19 @@ const TOGGLE: u8 = 1;
 /// The app is about to quit.
 const END: u8 = 2;
 
-/// Starts a recording, or ends the one there is. The app's own window can be hidden first
-/// (`hide_window`), as for a capture.
-pub fn toggle(app: &AppHandle, hide_window: bool) {
+/// Where a recording is started from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// The app's own window, which hides first, as for a capture.
+    Window,
+    /// The tray menu. The window hides, too.
+    Menu,
+    /// A system-wide shortcut or the command line. The window may be what is to be recorded.
+    Elsewhere,
+}
+
+/// Starts a recording, or ends the one there is.
+pub fn toggle(app: &AppHandle, from: Origin) {
     if ACTIVE.swap(true, Ordering::SeqCst) {
         ASKED.store(TOGGLE, Ordering::SeqCst);
         return;
@@ -75,7 +87,7 @@ pub fn toggle(app: &AppHandle, hide_window: bool) {
     let spawned = std::thread::Builder::new()
         .name("recording".into())
         .spawn(move || {
-            let result = run(&app, hide_window);
+            let result = run(&app, from);
             say_active(&app, false);
             ACTIVE.store(false, Ordering::SeqCst);
             if let Err(err) = result {
@@ -97,10 +109,13 @@ pub fn end() {
     ASKED.store(END, Ordering::SeqCst);
 }
 
-fn run(app: &AppHandle, hide_window: bool) -> AppResult<()> {
-    media::check()?;
+fn run(app: &AppHandle, from: Origin) -> AppResult<()> {
+    system::check()?;
     platform::see_real_pixels();
-    let hidden = hide_window && capture::hide_main_window(app);
+    let hidden = from != Origin::Elsewhere && capture::hide_main_window(app);
+    if from == Origin::Menu {
+        std::thread::sleep(platform::MENU_FADE);
+    }
     let show_again = || {
         if hidden {
             reveal_main_window(app);
@@ -108,7 +123,8 @@ fn run(app: &AppHandle, hide_window: bool) -> AppResult<()> {
     };
     let picked = capture::pick_for_recording().inspect_err(|_| show_again())?;
     let area = picked.and_then(|(picked, title)| {
-        nv12::area_to_record(picked, all_screens()).map(|area| (area, title))
+        let (within, step) = system::screen_of(picked);
+        Area::of(picked, within, step).map(|area| (area, title))
     });
     let Some((area, title)) = area else {
         show_again();
@@ -128,11 +144,11 @@ fn run(app: &AppHandle, hide_window: bool) -> AppResult<()> {
                     let state = app.state::<AppState>();
                     // Quitting waits for this.
                     let _writing = state.writes.begin();
-                    record_to_library(&state, area, &title, options, &line)
+                    record_to_library(&state, &area, &title, options, &line)
                 })
         }
     });
-    let outcome = bar::run(area, Box::new(session));
+    let outcome = system::show_bar(area.rect, Box::new(session));
     // The model comes back as it is, so what became of the recording is taken from it.
     let finished = outcome.and_then(|model| model.outcome());
     match finished {
@@ -192,7 +208,7 @@ fn keep_options(app: &AppHandle, options: Options) {
 }
 
 /// A recording that is in the library.
-struct Finished {
+pub struct Finished {
     info: CaptureInfo,
     problem: Option<String>,
 }
@@ -200,12 +216,12 @@ struct Finished {
 /// Records, and keeps what was recorded. None: the user canceled before it began.
 fn record_to_library(
     state: &AppState,
-    area: Rect,
+    area: &Area,
     title: &str,
     options: Options,
     line: &Line,
 ) -> AppResult<Option<Finished>> {
-    let (width, height) = nv12::video_size(area.width as u32, area.height as u32);
+    let (width, height) = area.video();
     let library = &state.library;
     let info = library.create(chrono::Local::now(), width, height, title, Kind::Recording)?;
     let result = library
@@ -513,6 +529,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::capture::Rect;
     use crate::pixels::Pixels;
     use crate::testing::TestApp;
     use std::sync::Mutex;
@@ -695,9 +712,12 @@ mod tests {
             microphone: false,
             pointer: false,
         };
-        let area = Rect::new(0, 0, 160, 160);
-        let result = record_to_library(&app, area, "", options, &line);
-        if media::check().is_ok() {
+        let area = Area {
+            rect: Rect::new(0, 0, 160, 160),
+            pixels: (160, 160),
+        };
+        let result = record_to_library(&app, &area, "", options, &line);
+        if system::tests::can_record().is_ok() {
             assert!(result.unwrap().is_none());
         }
         assert_eq!(std::fs::read_dir(&app.paths.library).unwrap().count(), 0);

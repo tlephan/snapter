@@ -9,7 +9,7 @@
 
 use std::ptr::NonNull;
 use std::sync::mpsc::{self, Receiver};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use block2::RcBlock;
@@ -23,13 +23,14 @@ use objc2_core_graphics::{
     kCGWindowName, kCGWindowOwnerName, CGBitmapContextCreate, CGColorSpace, CGContext,
     CGDirectDisplayID, CGDisplayBounds, CGDisplayCopyDisplayMode, CGDisplayMode, CGError, CGEvent,
     CGGetActiveDisplayList, CGImage, CGImageAlphaInfo, CGImageByteOrderInfo,
-    CGInterpolationQuality, CGPreflightScreenCaptureAccess, CGRectMakeWithDictionaryRepresentation,
-    CGRequestScreenCaptureAccess, CGWindowListCopyWindowInfo, CGWindowListOption,
+    CGInterpolationQuality, CGMainDisplayID, CGPreflightScreenCaptureAccess,
+    CGRectMakeWithDictionaryRepresentation, CGRequestScreenCaptureAccess, CGWindowID,
+    CGWindowListCopyWindowInfo, CGWindowListOption,
 };
 use objc2_foundation::{NSArray, NSError};
 use objc2_screen_capture_kit::{
-    SCCaptureResolutionType, SCContentFilter, SCScreenshotManager, SCShareableContent,
-    SCStreamConfiguration,
+    SCCaptureResolutionType, SCContentFilter, SCDisplay, SCScreenshotManager, SCShareableContent,
+    SCStreamConfiguration, SCWindow,
 };
 
 use crate::capture::{Monitor, Point, Rect, WindowInfo};
@@ -104,6 +105,30 @@ pub fn to_point(p: CGPoint, unit: i32) -> Point {
     }
 }
 
+/// Where a window goes that is to cover `r`. AppKit measures in points, from the bottom of the
+/// primary screen.
+pub fn to_frame(r: Rect, unit: i32) -> CGRect {
+    let points = |units: i32| f64::from(units) / f64::from(unit);
+    let primary = CGDisplayBounds(CGMainDisplayID()).size.height;
+    CGRect::new(
+        CGPoint::new(points(r.x), primary - points(r.bottom())),
+        CGSize::new(points(r.width), points(r.height)),
+    )
+}
+
+/// The way back.
+pub fn from_frame(mut frame: CGRect, unit: i32) -> Rect {
+    let primary = CGDisplayBounds(CGMainDisplayID()).size.height;
+    frame.origin.y = primary - frame.origin.y - frame.size.height;
+    to_units(frame, unit)
+}
+
+/// The screens, and how wide a point is.
+pub fn monitors() -> (Vec<Monitor>, i32) {
+    let screens = screens();
+    (monitors_of(&screens), unit_of(&screens))
+}
+
 fn monitors_of(screens: &[Screen]) -> Vec<Monitor> {
     let unit = unit_of(screens);
     let monitor = |s: &Screen| Monitor {
@@ -140,6 +165,122 @@ fn pointer(unit: i32) -> Point {
     to_point(CGEvent::location(now.as_deref()), unit)
 }
 
+/// The screen with most of `area` on it, and how wide a point is.
+fn screen_with(area: Rect) -> Option<(Screen, i32)> {
+    let screens = screens();
+    let unit = unit_of(&screens);
+    let shared = |s: &Screen| {
+        let r = to_units(s.points, unit).intersect(&area);
+        i64::from(r.width) * i64::from(r.height)
+    };
+    let screen = screens.iter().copied().max_by_key(shared)?;
+    Some((screen, unit))
+}
+
+/// Where the recording of a place can be, and how wide a pixel is there. macOS hands over the
+/// pictures of one screen at a time, so it is the one with most of it.
+pub fn screen_of(picked: Rect) -> (Rect, i32) {
+    screen_with(picked).map_or((Rect::default(), 1), |(screen, unit)| {
+        (to_units(screen.points, unit), (unit / screen.scale).max(1))
+    })
+}
+
+/// A part of a screen: which one, and where on it, in points from its top left corner.
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    screen: CGDirectDisplayID,
+    pub part: CGRect,
+}
+
+pub fn place_of(area: Rect) -> AppResult<Place> {
+    let (screen, unit) = screen_with(area).ok_or_else(no_screen)?;
+    Ok(part_of(&screen, unit, area))
+}
+
+fn part_of(screen: &Screen, unit: i32, area: Rect) -> Place {
+    let points = |units: i32| f64::from(units) / f64::from(unit);
+    let corner = screen.points.origin;
+    Place {
+        screen: screen.id,
+        part: CGRect::new(
+            CGPoint::new(points(area.x) - corner.x, points(area.y) - corner.y),
+            CGSize::new(points(area.width), points(area.height)),
+        ),
+    }
+}
+
+fn no_screen() -> AppError {
+    AppError::Unavailable("There is no screen to capture.".into())
+}
+
+/// Whether macOS lets us see the screens. The first time, the user has to allow it: macOS asks
+/// them, and the app has to start again after that.
+pub fn check_allowed() -> AppResult<()> {
+    if CGPreflightScreenCaptureAccess() {
+        return Ok(());
+    }
+    CGRequestScreenCaptureAccess();
+    Err(AppError::ScreenNotAllowed)
+}
+
+/// Windows of ours that belong in no picture: those around a recording.
+static LEFT_OUT: Mutex<Vec<CGWindowID>> = Mutex::new(Vec::new());
+
+/// Leaves these windows out of all pictures from now on, instead of those before.
+pub fn leave_out(windows: Vec<CGWindowID>) {
+    *LEFT_OUT.lock().unwrap_or_else(PoisonError::into_inner) = windows;
+}
+
+/// Those that are to be left out, and whether they all are in `content`.
+fn left_out(content: &SCShareableContent) -> (Retained<NSArray<SCWindow>>, bool) {
+    let wanted = LEFT_OUT.lock().unwrap_or_else(PoisonError::into_inner);
+    // SAFETY: plain calls.
+    let known = unsafe { content.windows() }.into_iter();
+    let found: Vec<Retained<SCWindow>> = known
+        .filter(|window| wanted.contains(&unsafe { window.windowID() }))
+        .collect();
+    let all = found.len() == wanted.len();
+    (NSArray::from_retained_slice(&found), all)
+}
+
+/// What a stream is to show: a whole screen, without our own windows around a recording.
+pub fn filter_for(place: &Place) -> AppResult<Retained<SCContentFilter>> {
+    let mut tries = 5;
+    loop {
+        let content = shareable_content(false)?;
+        let display = find(&content, place.screen)?;
+        let (windows, all) = left_out(&content);
+        tries -= 1;
+        if all || tries == 0 {
+            if !all {
+                log::warn!("the recording bar may be in the video");
+            }
+            return Ok(filter(&display, &windows));
+        }
+        // They were just opened. macOS lists them a moment later.
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+fn find(content: &SCShareableContent, screen: CGDirectDisplayID) -> AppResult<Retained<SCDisplay>> {
+    // SAFETY: plain calls.
+    let mut displays = unsafe { content.displays() }.into_iter();
+    displays
+        .find(|d| unsafe { d.displayID() } == screen)
+        .ok_or_else(|| AppError::Unavailable("The screens just changed. Try again.".into()))
+}
+
+fn filter(display: &SCDisplay, without: &NSArray<SCWindow>) -> Retained<SCContentFilter> {
+    // SAFETY: a filter's own initializer.
+    unsafe {
+        SCContentFilter::initWithDisplay_excludingWindows(
+            SCContentFilter::alloc(),
+            display,
+            without,
+        )
+    }
+}
+
 /// The screens at one moment.
 pub struct Snapshot {
     /// What was asked for. The pictures in `displays` can have more.
@@ -162,13 +303,9 @@ pub struct Display {
 }
 
 impl Snapshot {
-    /// Takes a picture of the screens that `bounds` is on. The first time, the user has to allow it:
-    /// macOS asks them, and the app has to start again after that.
+    /// Takes a picture of the screens that `bounds` is on, if macOS lets us (`check_allowed`).
     pub fn take(bounds: Rect, include_pointer: bool) -> AppResult<Arc<Self>> {
-        if !CGPreflightScreenCaptureAccess() {
-            CGRequestScreenCaptureAccess();
-            return Err(AppError::ScreenNotAllowed);
-        }
+        check_allowed()?;
         let screens = screens();
         let unit = unit_of(&screens);
         let wanted: Vec<Screen> = screens
@@ -177,9 +314,7 @@ impl Snapshot {
             .copied()
             .collect();
         if wanted.is_empty() {
-            return Err(AppError::Unavailable(
-                "There is no screen to capture.".into(),
-            ));
+            return Err(no_screen());
         }
         // Before the pictures: a menu may close while they are taken.
         let windows = windows(bounds, unit);
@@ -269,28 +404,20 @@ impl Snapshot {
 
 /// Pictures of `screens`, taken at the same time.
 fn pictures(screens: &[Screen], include_pointer: bool) -> AppResult<Vec<CFRetained<CGImage>>> {
-    let content = shareable_content()?;
-    // SAFETY: a plain call, as are the ones below. The objects outlive them, and what a handler gets
-    // is retained before it returns.
-    let known = unsafe { content.displays() };
+    let content = shareable_content(true)?;
+    let (ours, _) = left_out(&content);
     let mut coming = Vec::new();
     for screen in screens {
-        let display = known
-            .iter()
-            .find(|d| unsafe { d.displayID() } == screen.id)
-            .ok_or_else(|| AppError::Unavailable("The screens just changed. Try again.".into()))?;
+        let filter = filter(&*find(&content, screen.id)?, &ours);
         let pixels = |points: f64| points as usize * screen.scale as usize;
         let (sender, picture) = mpsc::channel();
+        // SAFETY: plain calls. The objects outlive them, and what the handler gets is retained
+        // before it returns.
         let handler = RcBlock::new(move |image: *mut CGImage, err: *mut NSError| {
             let image = NonNull::new(image).map(|image| unsafe { CFRetained::retain(image) });
             let _ = sender.send(image.ok_or_else(|| unsafe { reason(err) }));
         });
         unsafe {
-            let filter = SCContentFilter::initWithDisplay_excludingWindows(
-                SCContentFilter::alloc(),
-                &display,
-                &NSArray::new(),
-            );
             let config = SCStreamConfiguration::new();
             config.setWidth(pixels(screen.points.size.width));
             config.setHeight(pixels(screen.points.size.height));
@@ -310,8 +437,9 @@ fn pictures(screens: &[Screen], include_pointer: bool) -> AppResult<Vec<CFRetain
     coming.iter().map(wait_for).collect()
 }
 
-/// The screens as ScreenCaptureKit knows them.
-fn shareable_content() -> AppResult<Retained<SCShareableContent>> {
+/// The screens and windows as ScreenCaptureKit knows them. `on_screen`: without the windows that
+/// can't be seen now.
+fn shareable_content(on_screen: bool) -> AppResult<Retained<SCShareableContent>> {
     let (sender, content) = mpsc::channel();
     let handler = RcBlock::new(move |content: *mut SCShareableContent, err: *mut NSError| {
         // SAFETY: valid or null while the handler runs. It never changes, so another thread can
@@ -322,13 +450,13 @@ fn shareable_content() -> AppResult<Retained<SCShareableContent>> {
     // SAFETY: a plain call; the system keeps the handler as long as it needs it.
     unsafe {
         SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(
-            false, true, &handler,
+            false, on_screen, &handler,
         );
     }
     wait_for(&content)
 }
 
-fn wait_for<T>(answer: &Receiver<Result<T, String>>) -> AppResult<T> {
+pub fn wait_for<T>(answer: &Receiver<Result<T, String>>) -> AppResult<T> {
     let why = match answer.recv_timeout(PATIENCE) {
         Ok(Ok(answer)) => return Ok(answer),
         Ok(Err(why)) => why,
@@ -341,7 +469,7 @@ fn wait_for<T>(answer: &Receiver<Result<T, String>>) -> AppResult<T> {
 
 /// # Safety
 /// `err` must be null or an error.
-unsafe fn reason(err: *mut NSError) -> String {
+pub unsafe fn reason(err: *mut NSError) -> String {
     // SAFETY: as the caller promises.
     unsafe { err.as_ref() }.map_or_else(
         || "macOS gave no reason".into(),
@@ -485,6 +613,36 @@ pub mod tests {
         assert_eq!(plain[0].rect, Rect::new(40, 5, 50, 20));
         assert_eq!(scale_of(3024, 1512), 2);
         assert_eq!((scale_of(1920, 1920), scale_of(0, 0)), (1, 1));
+    }
+
+    #[test]
+    fn a_part_of_a_screen_is_measured_from_its_corner() {
+        let [sharp, plain] = two_screens();
+        let part = |screen: &Screen, area| {
+            let place = part_of(screen, 2, area);
+            assert_eq!(place.screen, screen.id);
+            place.part
+        };
+        assert_eq!(
+            part(&sharp, Rect::new(10, 20, 30, 5)),
+            rect(5.0, 10.0, 15.0, 2.5)
+        );
+        assert_eq!(
+            part(&plain, Rect::new(84, 12, 40, 20)),
+            rect(2.0, 1.0, 20.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn a_window_covers_its_place() {
+        let place = Rect::new(-20, 40, 200, 88);
+        for unit in [1, 2] {
+            let frame = to_frame(place, unit);
+            assert_eq!(frame.size.width * f64::from(unit), 200.0);
+            assert_eq!(from_frame(frame, unit), place);
+        }
+        let higher = to_frame(place.offset(0, -10), 1);
+        assert!(higher.origin.y > to_frame(place, 1).origin.y, "from below");
     }
 
     #[test]

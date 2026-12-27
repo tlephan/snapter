@@ -45,7 +45,7 @@ describe("on a Mac", () => {
   it("says nothing about Windows, nor about what can't be done yet", () => {
     adapt();
     expect(document.documentElement.dataset.os).toBe("mac");
-    expect(shown()).not.toMatch(/Windows|Ctrl|\bWin\b|\bAlt\b|Print Screen|Recycle|tray|\brecord|AI agents|snapter-cli/i);
+    expect(shown()).not.toMatch(/Windows|Ctrl|\bWin\b|\bAlt\b|Print Screen|Recycle|tray|AI agents|snapter-cli/i);
     expect(document.getElementById("btn-copy")!.title).toBe("Copy the picture with everything on it (⌘C)");
     expect(document.getElementById("btn-zoom-in")!.title).toBe("Zoom in (⌘+)");
     expect(shown()).toContain("Open at login");
@@ -55,7 +55,7 @@ describe("on a Mac", () => {
   it("knows only words that the page still has", () => {
     adapt();
     const windows = html.replace(/\s+/g, " ");
-    for (const phrase of ["Close to tray", "Quit from the tray icon", "Opens quietly in the tray when you sign in", "Recordings, too. ", "the original picture or video"]) {
+    for (const phrase of ["Close to tray", "Quit from the tray icon", "Opens quietly in the tray when you sign in", "the Recycle Bin"]) {
       expect(windows, phrase).toContain(phrase);
       expect(shown(), phrase).not.toContain(phrase.trim());
     }

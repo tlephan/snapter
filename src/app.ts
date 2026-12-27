@@ -498,10 +498,9 @@ export class App {
   /** Makes a capture of what the open recording shows now. */
   private async takeFrame(): Promise<void> {
     this.player.pause();
-    const picture = this.player.picture();
-    if (!picture) return;
     try {
-      await this.openNew(await api.importImage(picture));
+      const picture = this.player.picture();
+      if (picture) await this.openNew(await api.importImage(picture));
     } catch (err) {
       toast(`Couldn't make a picture: ${errorText(err)}`, { kind: "error" });
     }

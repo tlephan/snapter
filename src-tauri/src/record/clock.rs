@@ -1,22 +1,12 @@
 //! The time of a recording: what a clock on the wall shows, without the pauses.
 
-use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
+pub use crate::platform::record::now;
 
-/// A moment or a length in units of 100 ns: what Windows' sound and video interfaces count in.
+/// A moment or a length in units of 100 ns: what Windows' sound and video interfaces count in. On a
+/// Mac it is converted from and to theirs.
 pub type Time = i64;
 
 pub const SECOND: Time = 10_000_000;
-
-/// Now, on the clock that Windows also stamps recorded sound with.
-pub fn now() -> Time {
-    let (mut count, mut frequency) = (0i64, 0i64);
-    // SAFETY: both are locals. Neither call can fail since Windows XP.
-    unsafe {
-        let _ = QueryPerformanceCounter(&mut count);
-        let _ = QueryPerformanceFrequency(&mut frequency);
-    }
-    (i128::from(count) * i128::from(SECOND) / i128::from(frequency.max(1))) as Time
-}
 
 /// `time` in whole milliseconds, as the page counts.
 pub fn to_ms(time: Time) -> u64 {
@@ -93,7 +83,7 @@ mod tests {
     }
 
     #[test]
-    fn the_clock_of_windows_goes_on() {
+    fn the_clock_goes_on() {
         let before = now();
         std::thread::sleep(std::time::Duration::from_millis(20));
         let passed = now() - before;

@@ -1112,8 +1112,9 @@ describe("the keyboard", () => {
   it("has them with Command on a Mac, and the names that things have there", async () => {
     useMac();
     captures = [capture("c1", { canvas: true })];
-    await start({ settings: { captureShortcut: "Ctrl+Shift+Digit4", recordShortcut: "" } });
+    await start({ settings: { captureShortcut: "Ctrl+Shift+Digit4", recordShortcut: "Ctrl+Shift+Digit5" } });
     expect(byId("btn-capture").title).toBe("Capture an area, a window or a screen (⌃⇧4 in any app)");
+    expect(byId("btn-record").title).toContain("(⌃⇧5 in any app)");
     expect(byId("btn-copy").title).toBe("Copy the picture with everything on it (⌘C)");
     await key({ key: "v" });
     expect(byId("info-hint").textContent).toMatch(/^Press ⌘V to put a picture on it/);
