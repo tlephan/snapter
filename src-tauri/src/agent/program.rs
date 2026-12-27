@@ -19,7 +19,7 @@ use crate::cli::VERSION;
 use crate::library::is_id;
 use crate::platform::agent::pipe::{self, Pipe};
 use crate::platform::agent::{self as system, user_path, APP_ICON, COMPUTER, KEPT_APART};
-use crate::{config, paths};
+use crate::{config, paths, platform};
 
 const NAME: &str = "snapter-cli";
 const DEFAULT_LIST: usize = 10;
@@ -366,7 +366,8 @@ fn write_picture(id: &str, png: &[u8], out: Option<&Path>, temp: &Path) -> io::R
                 return Err(io::ErrorKind::InvalidData.into());
             }
             let folder = temp.join("snapter");
-            fs::create_dir_all(&folder)?;
+            // Some computers have one temporary folder for all users.
+            platform::make_private(&folder)?;
             delete_old_pictures(&folder, SystemTime::now());
             folder.join(format!("{id}.png"))
         }
@@ -888,6 +889,13 @@ mod tests {
         assert_eq!(path, temp.join("snapter").join(format!("{ID}.png")));
         assert_eq!(fs::read(&path).unwrap(), b"PNG");
         assert!(!old.exists());
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let folder = fs::metadata(temp.join("snapter")).unwrap();
+            let mode = folder.permissions().mode() & 0o777;
+            assert_eq!(mode, 0o700, "nobody else can look into it");
+        }
 
         for id in ["..", "..\\..\\evil", ""] {
             let err = write_picture(id, b"PNG", None, &temp).unwrap_err();
