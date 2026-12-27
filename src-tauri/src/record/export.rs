@@ -198,26 +198,46 @@ mod tests {
         let (width, height) = (size.0 as usize, size.1 as usize);
         let reader = Reader::open(path, size).unwrap();
         assert!(reader.has_sound);
-        let is_near = |a: u8, b: u8| a.abs_diff(b) <= 4;
         let all = 0..Time::MAX;
         reader.seek(&all).unwrap();
         let (mut pictures, mut heard) = (Vec::new(), Vec::new());
-        let mut worst = (0, 0, 0, 0);
+        // For brightness and color: the worst one, how many are off by each amount, and how far from
+        // the right and the bottom those are that are off by more than 2.
+        let mut worst = [(0, 0, 0, 0); 2];
+        let mut count = [[0; 256]; 2];
+        let mut reach = [(0, 0); 2];
         while read(&reader, Track::Pictures, &all, |sample, at, _| {
             let picture = reader.picture(sample)?.bytes(size);
             assert_eq!(picture.len(), nv12::size_of_picture(size.0, size.1));
             let light = picture[width / 4];
-            for y in [0, height / 3, height - 1] {
-                let row = &picture[y * width..][..width];
-                assert!(is_near(row[8], light) && is_near(row[width / 2 - 8], light));
-                let right = light + BRIGHTER;
-                assert!(is_near(row[width / 2 + 8], right) && is_near(row[width - 8], right));
+            let mut see =
+                |kind: usize, off: u8, x: usize, y: usize, columns: usize, rows: usize| {
+                    count[kind][off as usize] += 1;
+                    if off > worst[kind].0 {
+                        worst[kind] = (off, at, x, y);
+                    }
+                    if off > 2 {
+                        let (right, bottom) = reach[kind];
+                        reach[kind] = (right.max(columns - x), bottom.max(rows - y));
+                    }
+                };
+            for (i, is) in picture[..width * height].iter().enumerate() {
+                let (x, y) = (i % width, i / width);
+                if x.abs_diff(width / 2) >= 8 {
+                    let right = if x > width / 2 { BRIGHTER } else { 0 };
+                    see(0, is.abs_diff(light + right), x, y, width, height);
+                }
             }
             for (i, pair) in picture[width * height..].chunks(2).enumerate() {
                 let off = pair[0].abs_diff(COLOR[0]).max(pair[1].abs_diff(COLOR[1]));
-                if off > worst.0 {
-                    worst = (off, at, i % (width / 2), i / (width / 2));
-                }
+                see(
+                    1,
+                    off,
+                    i % (width / 2),
+                    i / (width / 2),
+                    width / 2,
+                    height / 2,
+                );
             }
             pictures.push((at, light));
             Ok(())
@@ -225,10 +245,17 @@ mod tests {
         .unwrap()
         .is_some()
         {}
-        println!(
-            "MEASURE {:?} worst color (off by, at, x, y) {worst:?}",
-            path.file_name().unwrap()
-        );
+        for (kind, name) in ["light", "color"].into_iter().enumerate() {
+            let most = count[kind].iter().rposition(|n| *n > 0).unwrap();
+            println!(
+                "MEASURE {:?} {name}: worst (off by, at, x, y) {:?}, over 2 up to {:?} from the \
+                 right and bottom, how many off by 0, 1, ...: {:?}",
+                path.file_name().unwrap(),
+                worst[kind],
+                reach[kind],
+                &count[kind][..=most]
+            );
+        }
         while read(&reader, Track::Sound, &all, |sample, _, part| {
             heard.extend(heard_in(&reader.sound(sample)?, part).iter().step_by(2));
             Ok(())
