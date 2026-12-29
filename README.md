@@ -46,11 +46,12 @@ It does the same on both systems. This page describes Windows; [On a Mac](#on-a-
 - **A blank canvas** (`Ctrl+N`, or the button next to *Capture*) to put pictures together: 1920 × 1080, white. Paste or drop as many as you like. Each can be moved, resized by its corners, stacked, duplicated and given a shadow, and every tool draws on top of them. Crop it when you are done.
 - **At home on your desktop.** Tray icon, optional *Start with Windows*, light and dark theme, several monitors with different scaling, and shortcuts you can change.
 - **Ready for AI agents,** if you want: tell one to look at your screenshot, and it sees your arrows and notes. See [AI agents](#ai-agents).
-- **Private.** No network access, no account, no telemetry. If Windows syncs your clipboard across your devices, it leaves out what Snapter copies.
+- **Tells you about new versions.** Once a day, Snapter asks GitHub for the newest one. If there is one, it says so once, and *Settings* has a dot until you install it: *Settings → About → Download* opens the page with the installer. Nothing is downloaded or installed by itself. To turn it off, use *Settings → About → Check for new versions*.
+- **Private.** Your captures stay on your computer: no uploads, no account, no telemetry. The only thing Snapter uses the network for is the question about new versions. It says nothing about you or your captures; as for any website, GitHub sees your IP address. With that turned off, Snapter never goes online. If Windows syncs your clipboard across your devices, it leaves out what Snapter copies.
 
 ## Install
 
-Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no admin rights are needed, to `%LOCALAPPDATA%\Snapter\`. Snapter needs Windows 10 or 11 (x64). To update, install the new version over the old one; your captures stay where they are.
+Run `snapter_<version>_x64-setup.exe`. It installs for your user only, so no admin rights are needed, to `%LOCALAPPDATA%\Snapter\`. Snapter needs Windows 10 or 11 (x64). To update, [download the new version](https://github.com/tlephan/snapter/releases/latest) and install it over the old one; your captures stay where they are.
 
 ## On a Mac
 
@@ -68,6 +69,8 @@ Snapter needs macOS 14 or later and a Mac with an Apple chip. Open `snapter_<ver
 | Start or stop a recording | `Control+Shift+5` |
 
 If you had Snapter 0.9.0, the shortcut for recordings is still off: set it in *Settings → Shortcuts*.
+
+Some versions come with an installer for Windows only. Snapter doesn't tell you about those.
 
 While a recording runs, macOS shows in the menu bar that the screen is recorded, and you can stop it there, too.
 

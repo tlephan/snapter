@@ -40,6 +40,7 @@ import type {
   ShortcutProblems,
   ShortcutSetting,
   Stored,
+  Update,
 } from "./types";
 import { byId, onChoice, setChoice, toast } from "./ui";
 
@@ -70,6 +71,8 @@ const SIZE_LABELS: Record<DrawnType, string> = {
 const GONE = "This capture is no longer in the library";
 /** How often to look for captures that are old enough to be deleted. */
 const OLD_INTERVAL = 60 * 60 * 1000;
+/** How often to ask for a new version. Rust asks GitHub once a day at most. */
+const UPDATE_INTERVAL = 60 * 60 * 1000;
 /** For an AI agent. */
 const MISSING_EDITS = "Some of what the user drew on this capture can't be read, so it may show what they hid.";
 
@@ -84,6 +87,11 @@ export class App {
   private wantedId: string | null = null;
   /** Old captures that couldn't be deleted. They aren't tried again until the next start. */
   private readonly undeletable = new Set<string>();
+  /** A version that is newer than this one. */
+  private newVersion: string | null = null;
+  /** The same, until the user is told. In the tray nobody would see it, so that waits for the window. */
+  private untold: string | null = null;
+  private isShown = false;
   /** Counts openings, so one that is overtaken by the next stops. */
   private turn = 0;
   private toolsTimer = 0;
@@ -123,7 +131,8 @@ export class App {
       listen<boolean>("recording:active", (e) => void started.then(() => this.showRecording(e.payload))),
       listen<string>("recording:failed", (e) => void toast(`The recording failed: ${e.payload}`, { kind: "error" })),
       listen<number>("recording:progress", (e) => this.say(`Leaving out what you cut: ${e.payload}%`)),
-      listen("app:hidden", () => void started.then(() => this.player.pause())),
+      listen("app:shown", () => void started.then(() => this.onShown(true))),
+      listen("app:hidden", () => void started.then(() => this.onShown(false))),
       listen("app:quit-requested", () => void this.quit()),
     ]);
 
@@ -173,6 +182,8 @@ export class App {
     if (latest && this.turn === 0) await this.open(latest.id);
     await api.appReady();
     void this.deleteOld();
+    void this.checkForUpdate();
+    window.setInterval(() => void this.checkForUpdate(), UPDATE_INTERVAL);
   }
 
   /* ---------------------------------------------------------------- captures */
@@ -636,6 +647,33 @@ export class App {
     }
   }
 
+  /* ---------------------------------------------------------------- new versions */
+
+  /** Shows whether there is a new version, if the user wants to know. */
+  private async checkForUpdate(): Promise<void> {
+    let update: Update | null = null;
+    try {
+      if (this.settings.checkUpdates) update = await api.checkForUpdate();
+    } catch (err) {
+      void api.log("warn", `couldn't check for a new version: ${errorText(err)}`);
+    }
+    // It may have been turned off meanwhile.
+    this.newVersion = this.settings.checkUpdates ? (update?.version ?? null) : null;
+    this.dialog.showUpdate(this.newVersion);
+    const button = byId("btn-settings");
+    button.classList.toggle("attention", this.newVersion !== null);
+    button.title = local("Settings (Ctrl+,)") + (this.newVersion ? `: Snapter ${this.newVersion} is available` : "");
+    if (update?.isNew || !this.newVersion) this.untold = this.newVersion;
+    this.tellVersion();
+  }
+
+  /** Tells the user about a new version, once. */
+  private tellVersion(): void {
+    if (!this.untold || !this.isShown) return;
+    toast(`Snapter ${this.untold} is available.`, { action: "Download", onAction: () => void api.openDownloadPage(), duration: 10_000 });
+    this.untold = null;
+  }
+
   /* ---------------------------------------------------------------- building */
 
   private buildToolbar(): void {
@@ -961,6 +999,7 @@ export class App {
     if (settings.capturesPosition !== before.capturesPosition || settings.showCaptures !== before.showCaptures) {
       this.showCaptures(settings.showCaptures);
     }
+    if (settings.checkUpdates !== before.checkUpdates) void this.checkForUpdate();
   }
 
   private applyTheme(): void {
@@ -1023,6 +1062,13 @@ export class App {
     button.setAttribute("aria-label", left ? "Captures on the left" : "Row of captures");
     button.title = `${shown ? "Hide" : "Show"} the ${left ? "captures on the left" : "row of captures"}`;
     if (shown) this.strip.onShown();
+  }
+
+  /** The window shows, or went to the tray. */
+  private onShown(shown: boolean): void {
+    this.isShown = shown;
+    if (!shown) this.player.pause();
+    this.tellVersion();
   }
 
   private statusTimer = 0;

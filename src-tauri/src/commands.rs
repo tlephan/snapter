@@ -28,6 +28,7 @@ use crate::record;
 use crate::save_dialog;
 use crate::shortcuts;
 use crate::tray;
+use crate::update::{self, Update};
 use crate::window_state;
 use crate::{reveal_main_window, AppState, MAIN_WINDOW};
 
@@ -475,6 +476,22 @@ pub async fn open_data_dir(app: AppHandle, state: State<'_, AppState>) -> AppRes
 pub async fn open_keyboard_settings(app: AppHandle) -> AppResult<()> {
     app.opener()
         .open_url(platform::KEYBOARD_SETTINGS, None::<&str>)
+        .map_err(|err| AppError::Unavailable(err.to_string()))
+}
+
+/// The version that is newer than this one, if there is one and the user wants to know. GitHub is
+/// asked once a day at most, however often the page calls this.
+#[tauri::command]
+pub async fn check_for_update(app: AppHandle) -> AppResult<Option<Update>> {
+    let current = app.package_info().version.clone();
+    blocking(&app, move |state| Ok(update::check(state, &current))).await
+}
+
+/// Opens the page with the newest installers in the browser.
+#[tauri::command]
+pub async fn open_download_page(app: AppHandle) -> AppResult<()> {
+    app.opener()
+        .open_url(update::DOWNLOAD_PAGE, None::<&str>)
         .map_err(|err| AppError::Unavailable(err.to_string()))
 }
 

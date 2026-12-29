@@ -1079,14 +1079,24 @@ input[type="range"] {
   border-radius: 2px;
   background: var(--accent);
 }
-/* Something in it needs a look: a shortcut that doesn't work. */
-.settings-tabs button.attention::after {
+/* Something in it needs a look: a shortcut that doesn't work, or a new version. */
+.settings-tabs button.attention::after,
+#btn-settings.attention::after {
   content: "";
   width: 6px;
   height: 6px;
   margin-left: auto;
   border-radius: 50%;
   background: var(--warn);
+}
+#btn-settings {
+  position: relative;
+}
+/* Beside the icon. */
+#btn-settings.attention::after {
+  position: absolute;
+  top: 4px;
+  left: calc(50% + 9px);
 }
 .settings-panels {
   flex: 1;

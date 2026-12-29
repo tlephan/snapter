@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Snapter tells you when there is a new version.** Once a day it asks GitHub for the newest one. If there is one, it says so once, and *Settings* has a dot until you install it. *Download* opens the page with the installer; nothing is downloaded or installed by itself.
+- **This is the first time that Snapter uses the network.** It says nothing about you or your captures. To turn it off, use *Settings → About → Check for new versions*. Snapter then never goes online, as before.
+
 ## 0.10.3 - 2026-12-30
 
 - **Settings are in tabs:** *General*, *Capture*, *Recording*, *Shortcuts*, *AI agents*, *Your captures* and *About*, in a list on the left. The tab of the shortcuts has a dot when one of them doesn't work.

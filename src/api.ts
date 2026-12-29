@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { onMac } from "./platform";
-import type { AppliedSettings, Bootstrap, CaptureInfo, CaptureMode, Pixels, Settings } from "./types";
+import type { AppliedSettings, Bootstrap, CaptureInfo, CaptureMode, Pixels, Settings, Update } from "./types";
 
 /** Sends an image as raw bytes, with its size in headers (`image_of` in `commands.rs`). */
 function sendImage<T>(command: string, image: Pixels, id = ""): Promise<T> {
@@ -52,6 +52,9 @@ export const api = {
   showSavedFile: () => invoke<void>("show_saved_file"),
   openDataDir: () => invoke<void>("open_data_dir"),
   openKeyboardSettings: () => invoke<void>("open_keyboard_settings"),
+  /** The version that is newer than this one, if any. GitHub is asked once a day at most. */
+  checkForUpdate: () => invoke<Update | null>("check_for_update"),
+  openDownloadPage: () => invoke<void>("open_download_page"),
   saveSettings: (settings: Settings) => invoke<AppliedSettings>("save_settings", { settings }),
   pauseShortcuts: (paused: boolean) => invoke<void>("pause_shortcuts", { paused }),
   saveTools: (tools: unknown) => invoke<void>("save_tools", { tools }),

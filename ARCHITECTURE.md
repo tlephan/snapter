@@ -9,7 +9,7 @@ Snapter is a screenshot app for Windows and macOS with a simple editor, and it r
 | **Fast from the key press** | Capturing and picking are the system's own functions, called from Rust (Win32 and GDI on Windows); no page is involved until there is something to edit. The app stays in the tray with its window loaded, so the editor only has to draw. Pixels reach it from memory, before any file is written. |
 | **Simple** | One key for areas, windows and screens. One window, one row of tools, one panel. |
 | **Never lose a capture or an edit** | The captured image is written once and never changed. Edits are saved apart from it, in order, and retried on failure. Quitting waits for both. What gets deleted, by the user or because it is old, goes to the Recycle Bin, or the Trash on a Mac. |
-| **100% local and private** | No network code, a strict CSP, and all data in one folder under the user profile. AI agents get nothing until the user allows it, and then only finished pictures. |
+| **100% local and private** | The network is used for one thing, the question about new versions, which says nothing about the user and can be turned off. A strict CSP, and all data in one folder under the user profile. AI agents get nothing until the user allows it, and then only finished pictures. |
 
 ## Overview
 
@@ -55,6 +55,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `platform/…/clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). Also has the system's count of changes, which tells whether something else was copied since. |
 | `platform/…/recycle.rs` | Moves a folder to the Recycle Bin. Windows asks it before it deletes something, and it refuses what would be deleted for good. |
 | `platform/…/save_dialog.rs`, `platform/…/shortcuts.rs` | The system's *Save as* dialog; the default shortcuts, and who else uses Print Screen. |
+| `platform/…/web.rs` | Asks a web server for something small: WinHTTP, or `NSURLSession` on a Mac. Both use the system's proxy and certificates. Also has how the name of an installer for the system ends. |
 | `platform/windows/paint.rs` | Drawing with GDI, shared by the overlay and the bar. |
 | `pixels.rs` | An RGBA image: PNG and JPEG encoding, the clipboard bitmap (`CF_DIB`) and previews. |
 | `library.rs` | The captures on disk, one folder each. Ids come from the page, so anything that isn't exactly an id is refused. |
@@ -63,6 +64,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `config.rs` | `config.json`: settings, tool styles, window placement, last area. Tolerant of unknown and missing keys; written atomically. |
 | `shortcuts.rs` | System-wide shortcuts, stored as text such as `Ctrl+PrintScreen`. Picks free ones on the first start and reports the ones another app uses. |
 | `tray.rs` | Tray icon and menu, and the graceful quit request. |
+| `update.rs` | Looks for a new version on GitHub, once a day. The only code that uses the network. |
 | `agent/server.rs` | Answers `snapter-cli`: checks that the user allows it, lists captures, has the page draw one, or has the user pick. |
 | `agent/program.rs` | `snapter-cli` itself (`src/bin/snapter-cli.rs`): arguments, help, exit codes, starting the app, and writing the PNG file. |
 | `agent/mod.rs` | The messages between the two. |
@@ -166,6 +168,16 @@ They go one at a time, oldest first, the same way as when the user deletes one (
 
 The pipe's name comes from the data folder, so a test instance with its own `SNAPTER_HOME` has its own pipe. Requests and replies are one line of JSON each; the PNG follows its reply.
 
+### Looking for a new version
+
+1. The page calls `check_for_update` at the start and every hour (`checkForUpdate` in `app.ts`), unless the user turned that off (`checkUpdates`). `update.rs` checks the setting again, and asks GitHub only when a day has passed since its last answer. That time and the version it found are in `config.json` (`lastCheck`), so restarts don't ask again.
+2. GitHub describes the latest published release as JSON. Only its tag and the names of its files are read. A release without an installer for this system doesn't count: some are for Windows only.
+3. Without an answer, for example offline, the next hour tries again, and what was known before stays. An answer that can't be used counts for the day: asking again soon wouldn't change it.
+4. If the version is newer than this one, *Settings* and its tab *About* get a dot. A message tells the user once per version. If the window is in the tray, that waits until it shows (`app:shown`).
+5. *Download* opens a fixed address in the browser, never one from the answer. Snapter downloads and installs nothing itself: that would need signed updates.
+
+As with deleting old captures, the setting is off if `config.json` can't be read.
+
 ### Close and quit
 
 The window never really closes: it hides to the tray, or, with *Close to tray* off, asks to quit. Quitting goes through `tray::request_quit`. The page saves what is waiting, lets a copy or a *Save* in progress finish (`quitLater` in `app.ts`), and calls `quit_app`; if the page is stuck, the app quits after 3 s. `on_exit` then ends a recording in progress, and waits for captures and recordings that are still being written. When the window hides to the tray, `app:hidden` tells the page, so that no video plays on: a webview doesn't notice.
@@ -179,13 +191,13 @@ On the first start `choose_free` takes the first default that can be registered.
 - **Images are raw bytes**, with their size in `x-width` and `x-height` headers. As JSON they would be several times larger. `load_image` answers with the width and height as two 32-bit numbers, then RGBA.
 - **Previews** are ordinary images from the app's own scheme, `http://capture.localhost/<id>?v=<n>` (on a Mac `capture://localhost/…`), answered by `lib.rs` → `preview`. `v` changes when the preview does.
 - **Recordings** come from `http://capture.localhost/video/<id>`, answered by `lib.rs` → `video` in parts of at most 4 MB, as the player asks for them (`Range`). Only the app's own page may read their pixels, for *Picture of this frame*.
-- **Events** from Rust: `capture:new`, `capture:stored`, `recording:active`, `recording:failed`, `recording:progress` (while cutting), `settings:changed` (by the recording bar), `agent:draw`, `app:hidden`, `app:quit-requested`.
+- **Events** from Rust: `capture:new`, `capture:stored`, `recording:active`, `recording:failed`, `recording:progress` (while cutting), `settings:changed` (by the recording bar), `agent:draw`, `app:shown`, `app:hidden`, `app:quit-requested`.
 
 ## Data on disk
 
 ```text
 %USERPROFILE%\.snapter\          (or SNAPTER_HOME; on a Mac ~/.snapter)
-├── config.json
+├── config.json      settings, tool styles, window, and the last look for a new version
 ├── library\<yyyymmdd-HHMMSS-mmm[-n]>\
 │   ├── image.png    written once
 │   ├── picture-<n>.png   pictures put on a canvas, written once
@@ -208,6 +220,7 @@ There is no database: the folders are the list, and their names sort by time. A 
 - The CSP allows only the app's own scripts, styles, previews and recordings (`media-src` names nothing but the app's own scheme). The navigation guard keeps the window on the app's own page.
 - Images opened or pasted are decoded by the webview, in its sandbox. Rust decodes only its own `image.png` files, with a size limit, and passes a canvas's pictures on to the webview as they are.
 - AI agents are let in by the user (`agentAccess`, off by default). They get the finished picture, never `image.png`, and window titles only when they ask for them. The pipe accepts only the same Windows user and no other computers, and `snapter-cli` checks that the pipe belongs to that user: another one could have made it first, and answer with anything. On a Mac, the socket is in a folder that only the user can open, and both ends ask macOS which user is at the other one. The app gets no file path from it: `snapter-cli` writes the file. This keeps an agent from getting more than the user expects; it can't keep out a program that reads the user's files itself.
+- The question about new versions goes from Rust to `api.github.com` over HTTPS. It has the app's name in it, which GitHub requires, and no version, cookies or ids. The answer is limited to 1 MB, and only a valid version number out of it is ever shown. The page itself still can't reach the network.
 - The microphone is off until the user turns it on, and the bar says so before every recording. Nothing is recorded before *Record* and the countdown, or during a pause. Agents can't start a recording or get one.
 - What goes on the clipboard is marked as not to be uploaded (`CanUploadToCloudClipboard`), because Windows can sync the clipboard to other devices. The clipboard history is local and still gets it.
 - Captures are not encrypted. They are as private as the user's Windows account. On a Mac, other users can look into a new folder, so the app closes `~/.snapter` to them at every start, and `snapter-cli` the folder for its pictures (`make_private`). A folder that the user made for `SNAPTER_HOME` keeps its permissions: they may share it.
@@ -215,9 +228,9 @@ There is no database: the folders are the list, and their names sort by time. A 
 
 ## Testing
 
-- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders. The parts that both systems share are tested on both; the video is written, cut and read back with the encoders of each. Where the system lets the tests see the screen, a second of it is recorded, too. On a Mac: cutting out of pictures of two screens with different scaling, what keys and the pointer do on the overlay, what the magnifier shows, the frame of a recording across two screens and the pictures put together from both, without the screen itself; the line in `~/.zprofile`, with a real zsh in a scratch folder; that other users can't open a private folder; and that AppKit's question about quitting gets to `quit.rs`.
+- **Rust** (`npm run test:rust`): selection rules, overlay drawing (partial redraws must equal a full one), pixel formats, library ids and listing, which captures are old, config, paths, window placement, shortcuts, CLI, what is kept when copying fails, when to look for a new version and what counts as one, what a web server is told (one on this computer, in the test), and for AI agents the access check, the arguments, the messages, the pipe and the PATH. Decisions are functions apart from the window or the app handle they are for, so they can be tested without one; `testing.rs` makes an `AppState` in a scratch folder. The messages of the overlay and the bar are tested on windows that are never shown. For recordings: the clock, the mixer, the conversion of pictures, what the buttons do, and a video that is really written, cut and read back. That last one is skipped where Windows has no encoders. The parts that both systems share are tested on both; the video is written, cut and read back with the encoders of each. Where the system lets the tests see the screen, a second of it is recorded, too. On a Mac: cutting out of pictures of two screens with different scaling, what keys and the pointer do on the overlay, what the magnifier shows, the frame of a recording across two screens and the pictures put together from both, without the screen itself; the line in `~/.zprofile`, with a real zsh in a scratch folder; that other users can't open a private folder; and that AppKit's question about quitting gets to `quit.rs`.
 - **UI** (`npm test`): model geometry, undo, saving and retries, view, tools, shortcuts and dates, in plain Node; and the window itself (toolbar, canvas, player, captures, settings, messages) on a simulated page (happy-dom) with a canvas that only records what is drawn, and a video that only says what it was told.
-- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), and `snapter-cli` with the app running and not running. On a Mac also: the questions for the screen and the microphone, the overlay and the recording bar over a program in full screen, that the keyboard goes back to that program, a recording across two screens, *Quit* in the Dock and logging out right after drawing something, and an agent that asks for a capture when the window has been closed for ten minutes.
+- **By hand**, because no test covers it: taking a capture from the screen, recording it (that sound and picture fit together, and that the bar isn't in it), the overlay on several monitors, the clipboard in other programs, the tray, the *Save as* dialog, the Recycle Bin (`cargo test -- --ignored recycle`), what GitHub really answers (`cargo test -- --ignored github`), and `snapter-cli` with the app running and not running. On a Mac also: the questions for the screen and the microphone, the overlay and the recording bar over a program in full screen, that the keyboard goes back to that program, a recording across two screens, *Quit* in the Dock and logging out right after drawing something, and an agent that asks for a capture when the window has been closed for ten minutes.
 
 GitHub runs both kinds of tests, the lints and the format check for every pull request and push to `main` (`.github/workflows/ci.yml`). Ubuntu lints and builds the Rust code for Windows, with MinGW-w64 (`x86_64-pc-windows-gnu`). The Rust tests call Windows itself, so they run on Windows. The job that lints and tests the same code for macOS on a Mac (`macos-latest`) is turned off for now, because of the limit on Mac runners. The Rust jobs run at the same time, all with the Cargo profile `ci`: `dev` with dependencies that are not optimized, which compiles much faster. `build.yml` builds the installer for Windows (with MSVC), by hand or for a version tag, and runs the jobs of `ci.yml` beside it. The one for macOS is turned off, too. For a tag, a draft release gets the installer if everything succeeded. Every push to `main` keeps the compiled dependencies of the checks for the next runs; those of the installer are only kept by a run by hand on `main`. `pages.yml` publishes the landing page, `docs/`, on GitHub Pages when it changes on `main`.
 

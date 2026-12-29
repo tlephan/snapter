@@ -38,6 +38,8 @@ export interface Settings {
   /** Move captures older than 60 days to the Recycle Bin. */
   autoDelete: boolean;
   agentAccess: boolean;
+  /** Ask GitHub once a day whether there is a new version. */
+  checkUpdates: boolean;
 }
 
 export type ShortcutSetting = "captureShortcut" | "screenShortcut" | "repeatShortcut" | "recordShortcut";
@@ -64,6 +66,13 @@ export interface Bootstrap extends ShortcutProblems {
 /** `commands.rs`: AppliedSettings */
 export interface AppliedSettings extends ShortcutProblems {
   settings: Settings;
+}
+
+/** `update.rs`: Update, a version that is newer than this one */
+export interface Update {
+  version: string;
+  /** It was found just now. */
+  isNew: boolean;
 }
 
 /** `capture/mod.rs`: Mode */
