@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.10.1 - 2026-12-29
+
+- **The app is the same as 0.10.0.** Only the version is new. What changed since 0.9.0 is listed under 0.10.0 in CHANGELOG.md.
+- This version comes with an installer for Windows only.
+
 ## 0.10.0 - 2026-12-28
 
 - **Snapter records videos on the Mac, too:** an area, a window or the whole screen, with the sound the Mac plays, the microphone and the pointer. An area can be on several screens. Cut out what doesn't belong, copy it or save it, all as on Windows. The shortcut is `Control+Shift+5`. If you had 0.9.0, set it yourself: *Settings → Shortcuts*. See *On a Mac* in the README for what macOS asks you to allow.
