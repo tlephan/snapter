@@ -63,8 +63,21 @@ impl Pixels {
         }
     }
 
+    /// A block at a time, which is several times faster than stopping at each pixel: this looks
+    /// at every pixel of every capture and copy.
     fn is_opaque(&self) -> bool {
-        self.data.chunks_exact(4).all(|p| p[3] == 255)
+        self.data
+            .chunks(4096)
+            .all(|block| block.chunks_exact(4).fold(255, |all, p| all & p[3]) == 255)
+    }
+
+    /// The pixels without their alpha channel, for an image that `is_opaque`.
+    fn without_alpha(&self) -> Vec<u8> {
+        let mut rgb = vec![0; self.data.len() / 4 * 3];
+        for (to, p) in rgb.chunks_exact_mut(3).zip(self.data.chunks_exact(4)) {
+            to.copy_from_slice(&p[..3]);
+        }
+        rgb
     }
 
     /// The pixels as RGB, with see-through parts on white.
@@ -96,7 +109,7 @@ impl Pixels {
         });
         let mut writer = encoder.write_header()?;
         if opaque {
-            writer.write_image_data(&self.to_rgb())?;
+            writer.write_image_data(&self.without_alpha())?;
         } else {
             writer.write_image_data(&self.data)?;
         }
@@ -228,7 +241,11 @@ fn on_white(color: u8, alpha: u8) -> u8 {
 }
 
 fn spread(raw: &[u8], size: usize, f: impl Fn(&[u8]) -> [u8; 4]) -> Vec<u8> {
-    raw.chunks_exact(size).flat_map(f).collect()
+    let mut data = vec![0; raw.len() / size * 4];
+    for (to, p) in data.chunks_exact_mut(4).zip(raw.chunks_exact(size)) {
+        to.copy_from_slice(&f(p));
+    }
+    data
 }
 
 #[cfg(test)]

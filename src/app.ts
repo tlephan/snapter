@@ -1136,7 +1136,11 @@ export class App {
     byId<HTMLInputElement>("shadow").checked = style.shadow;
     const lineStyle = LINE_STYLES.find((s) => s.lineStyle === style.lineStyle)!;
     const lineButton = byId<HTMLButtonElement>("line-style");
-    lineButton.innerHTML = `${lineSample(style.lineStyle, 126)}${icon("chevron")}`;
+    // This runs for every change, also while zooming: the picture is only drawn again when it differs.
+    if (lineButton.dataset.shows !== style.lineStyle) {
+      lineButton.dataset.shows = style.lineStyle;
+      lineButton.innerHTML = `${lineSample(style.lineStyle, 126)}${icon("chevron")}`;
+    }
     lineButton.title = lineStyle.name;
     lineButton.setAttribute("aria-label", `Line style: ${lineStyle.name}`);
     // A solid shape has no outline.

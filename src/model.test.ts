@@ -381,12 +381,22 @@ describe("saved edits", () => {
       { ...good, id: 10, type: "constructor" },
       { ...good, id: 11, type: "pen", points: [1, 2, 3] },
       { ...good, id: 12, type: "text" },
+      { ...good, id: 13, type: ["rect"] },
+      { ...good, id: 14, w: 1e9 }, // its dashes would take all the memory
+      { ...good, id: 15, type: "pen", points: [1, 2, 3, -1e300] },
       "rect",
     ];
     const doc = parseDoc(JSON.stringify({ items, crop: { x: "0" } }), image);
     expect(doc.items.map((i) => i.id)).toEqual([7]);
     expect(doc.items[0]!.size).toBe(SIZE_RANGE.rect[1]);
     expect(doc.crop).toBeNull();
+  });
+
+  it("leave out a fill or a line style of a type that has none", () => {
+    const text = { ...make("text", 1, 1, 50, 50), text: "ab" };
+    const parse = (item: object) => parseDoc(JSON.stringify({ items: [item] }), image).items;
+    expect(parse({ ...text, lineStyle: "x", fill: 5 })).toEqual([text]);
+    expect(parse({ ...make("line", 1, 1, 50, 50), fill: "x" })).toEqual([make("line", 1, 1, 50, 50)]);
   });
 
   it("say when something is missing, which may be what hid a secret", () => {

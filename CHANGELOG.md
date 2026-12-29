@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **A damaged `edits.json` can no longer keep a capture from opening:** an item that is placed impossibly far away, or has a style that its kind doesn't have, is left out or opened without it. A text with a great many lines no longer stops the editor.
+- **`snapter-cli` can't wear the app out:** it answers at most 16 programs at a time, so one that connects again and again without asking anything no longer uses up the app's threads.
+- **A little faster:** saving and copying a capture, opening an older one, recording without the pointer or without sound, and hovering over long pen strokes.
+
 ## 0.10.2 - 2026-12-29
 
 - **Copy and paste what you drew:** select a shape, a text or several things, press `Ctrl+C`, then `Ctrl+V` for each copy you want on the same capture. Other apps still get the finished picture from `Ctrl+C`, and a picture you copied since then is pasted as before.

@@ -102,7 +102,8 @@ impl Screen {
 
     /// Brings the picture up to date. Returns whether it changed.
     pub fn refresh(&mut self) -> bool {
-        let pointer = Pointer::now(self.area).filter(|_| self.with_pointer);
+        // Not asked for when it isn't recorded: Windows makes two bitmaps for each answer.
+        let pointer = self.with_pointer.then(|| Pointer::now(self.area)).flatten();
         let has_moved = pointer != self.pointer.as_ref().map(|(p, _)| *p);
         let image = &mut self.image;
         let result = match &mut self.source {

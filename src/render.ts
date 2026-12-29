@@ -47,7 +47,9 @@ export const measure: Measure = (text, size) => {
   ruler ??= canvas2d(1, 1);
   ruler.font = fontOf(size);
   const lines = text.split("\n");
-  const w = Math.max(size * 0.3, ...lines.map((line) => ruler!.measureText(line).width));
+  // Not spread into `Math.max`: a text can have more lines than a call can have arguments.
+  let w = size * 0.3;
+  for (const line of lines) w = Math.max(w, ruler.measureText(line).width);
   return { w, h: lines.length * size * LINE_HEIGHT };
 };
 

@@ -49,8 +49,14 @@ impl Converter {
         if !self.small.is_empty() {
             let (from, to) = (self.from, self.to);
             thread::scope(|scope| {
-                for (part, out) in self.small.chunks_mut(rows * width).enumerate() {
+                let mut parts = self.small.chunks_mut(rows * width).enumerate();
+                // The last one here: this thread would only wait for the others.
+                let last = parts.next_back();
+                for (part, out) in parts {
                     scope.spawn(move || shrink(screen, from, out, to, part * rows));
+                }
+                if let Some((part, out)) = last {
+                    shrink(screen, from, out, to, part * rows);
                 }
             });
         }
@@ -60,7 +66,7 @@ impl Converter {
             &self.small
         };
         let (light, color) = nv12.split_at_mut(width * height);
-        let parts = picture
+        let mut parts = picture
             .chunks(rows * width)
             .zip(light.chunks_mut(rows * width))
             .zip(color.chunks_mut(rows / 2 * width));
@@ -68,8 +74,12 @@ impl Converter {
             return parts.for_each(|((p, l), c)| convert_rows(p, width, l, c));
         }
         thread::scope(|scope| {
+            let last = parts.next_back();
             for ((picture, light), color) in parts {
                 scope.spawn(move || convert_rows(picture, width, light, color));
+            }
+            if let Some(((picture, light), color)) = last {
+                convert_rows(picture, width, light, color);
             }
         });
     }
