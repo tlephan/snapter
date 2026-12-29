@@ -1013,9 +1013,9 @@ input[type="range"] {
 /* ------------------------------------------------------------------ settings */
 
 .dialog {
-  flex-direction: column;
-  width: min(640px, calc(100vw - 32px));
-  max-height: min(720px, calc(100vh - 48px));
+  width: min(720px, calc(100vw - 32px));
+  /* The same for every tab, so that it doesn't jump from one to the next. */
+  height: min(520px, calc(100vh - 48px));
   padding: 0;
   overflow: hidden;
   border: 1px solid var(--border);
@@ -1030,36 +1030,91 @@ input[type="range"] {
 .dialog::backdrop {
   background: rgba(0, 0, 0, 0.32);
 }
-.dialog header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 6px 6px 16px;
-  border-bottom: 1px solid var(--border);
+.settings-nav {
+  flex: none;
+  width: 188px;
+  padding: 16px 10px;
+  overflow-y: auto;
+  border-right: 1px solid var(--border);
+  background: var(--stage);
 }
 .dialog h2 {
-  margin: 0;
-  font-size: 14px;
+  margin: 0 0 12px 10px;
+  font-size: 15px;
   font-weight: 600;
 }
-.dialog-body {
-  padding: 0 16px 12px;
+.settings-tabs {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.settings-tabs button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.settings-tabs button:hover {
+  background: var(--hover);
+}
+.settings-tabs button[aria-selected="true"] {
+  background: var(--press);
+  color: var(--text);
+}
+.settings-tabs button[aria-selected="true"]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+/* Something in it needs a look: a shortcut that doesn't work. */
+.settings-tabs button.attention::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--warn);
+}
+.settings-panels {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 20px;
   overflow-y: auto;
 }
-.dialog section {
-  padding: 10px 0;
-  border-bottom: 1px solid var(--border);
+.settings-close {
+  position: absolute;
+  top: 8px;
+  right: 8px;
 }
 .dialog h3 {
-  margin: 0 0 4px;
+  /* Beside the button that closes. */
+  margin: 0 36px 12px 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+.dialog h4 {
+  margin: 14px 0 4px;
   font-size: 13px;
   font-weight: 600;
 }
+.dialog h3 + h4 {
+  margin-top: 0;
+}
 .dialog p {
   margin: 6px 0;
-}
-.dialog footer {
-  padding-top: 10px;
 }
 .dialog .field {
   flex-direction: row;

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { api } from "./api";
-import { SettingsDialog } from "./settings";
+import { SettingsDialog, tabAfter } from "./settings";
 import { openPage, settle, useMac } from "./test-page";
 import type { Settings, ShortcutProblems } from "./types";
 import { byId } from "./ui";
@@ -105,6 +105,50 @@ describe("the dialog", () => {
     it.open();
     byId("btn-settings-close").click();
     expect(it.isOpen).toBe(false);
+  });
+
+  it("shows one tab at a time", () => {
+    const it = make();
+    const tab = (name: string) => byId<HTMLButtonElement>(`tab-${name}`);
+    const shown = () => [...byId("settings-panels").children].filter((panel) => !(panel as HTMLElement).hidden).map((panel) => panel.id);
+    const selected = () => [...byId("settings-tabs").children].filter((el) => el.getAttribute("aria-selected") === "true").map((el) => el.id);
+    expect([shown(), selected()]).toEqual([["settings-panel-general"], ["tab-general"]]);
+    // Every tab has its panel, and every setting is in one.
+    for (const el of byId("settings-tabs").children) expect(byId(el.getAttribute("aria-controls")!).getAttribute("aria-labelledby")).toBe(el.id);
+    expect(byId("settings-panels").children.length).toBe(byId("settings-tabs").children.length);
+
+    tab("shortcuts").click();
+    expect([shown(), selected()]).toEqual([["settings-panel-shortcuts"], ["tab-shortcuts"]]);
+    expect([tab("shortcuts").tabIndex, tab("general").tabIndex]).toEqual([0, -1]);
+
+    const key = new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true, cancelable: true });
+    tab("shortcuts").dispatchEvent(key);
+    expect([shown(), key.defaultPrevented, document.activeElement?.id]).toEqual([["settings-panel-agents"], true, "tab-agents"]);
+    const other = new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true });
+    tab("agents").dispatchEvent(other);
+    expect([shown(), other.defaultPrevented]).toEqual([["settings-panel-agents"], false]);
+
+    // It opens again where it was left.
+    it.open();
+    expect([shown(), document.activeElement?.id]).toEqual([["settings-panel-agents"], "tab-agents"]);
+  });
+
+  it("goes through the tabs with the keys", () => {
+    const tabs = ["a", "b", "c"];
+    expect(tabAfter(tabs, "a", "ArrowDown")).toBe("b");
+    expect(tabAfter(tabs, "c", "ArrowDown")).toBe("a");
+    expect(tabAfter(tabs, "a", "ArrowUp")).toBe("c");
+    expect([tabAfter(tabs, "b", "Home"), tabAfter(tabs, "b", "End")]).toEqual(["a", "c"]);
+    expect([tabAfter(tabs, "b", "Enter"), tabAfter(tabs, "b", "constructor"), tabAfter([], "b", "Home")]).toEqual([null, null, null]);
+  });
+
+  it("marks the tab of the shortcuts when one doesn't work", () => {
+    const marked = () => byId("tab-shortcuts").classList.contains("attention");
+    make();
+    expect(marked()).toBe(false);
+    openPage();
+    make({}, { unavailableShortcuts: ["Ctrl+PrintScreen"] });
+    expect(marked()).toBe(true);
   });
 
   it("saves a change right away", async () => {
