@@ -148,32 +148,35 @@ jobs:
 
   # The macOS app has code of its own (src-tauri/src/platform/macos/), which only a Mac can link. The
   # lints and the tests are one job here: GitHub runs few Macs at a time for one account.
-  rust-macos:
-    name: Rust on macOS
-    runs-on: macos-latest
-    timeout-minutes: 45
-    env:
-      CARGO_TERM_COLOR: always
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Install Rust
-        run: |
-          rustup toolchain install stable --profile minimal --component clippy --no-self-update
-          rustup default stable
-
-      # As above.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri -> ../target
-          shared-key: rust-macos
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Clippy
-        run: cargo clippy --locked --profile ci --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      # With the output of all tests: those that need the screen are left out where macOS does not
-      # allow it, and say so.
-      - name: Test
-        run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml -- --show-output
+  #
+  # Turned off for now, because of the limit on Mac runners: nothing checks the code for macOS until
+  # then. To turn it on again, uncomment it, and the macOS installer in build.yml.
+  # rust-macos:
+  #   name: Rust on macOS
+  #   runs-on: macos-latest
+  #   timeout-minutes: 45
+  #   env:
+  #     CARGO_TERM_COLOR: always
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #
+  #     - name: Install Rust
+  #       run: |
+  #         rustup toolchain install stable --profile minimal --component clippy --no-self-update
+  #         rustup default stable
+  #
+  #     # As above.
+  #     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+  #       with:
+  #         workspaces: src-tauri -> ../target
+  #         shared-key: rust-macos
+  #         save-if: ${{ github.ref == 'refs/heads/main' }}
+  #         cache-on-failure: true
+  #
+  #     - name: Clippy
+  #       run: cargo clippy --locked --profile ci --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+  #
+  #     # With the output of all tests: those that need the screen are left out where macOS does not
+  #     # allow it, and say so.
+  #     - name: Test
+  #       run: cargo test --locked --profile ci --manifest-path src-tauri/Cargo.toml -- --show-output

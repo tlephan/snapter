@@ -1,9 +1,10 @@
-# Tests the app and builds its installers for Windows and macOS, all at the same time.
+# Tests the app and builds its installer for Windows, at the same time. The one for macOS is turned
+# off for now, because of the limit on Mac runners: see the matrix below.
 #
-# - Run it by hand: Actions → Build → Run workflow. The installers are attached to the run.
+# - Run it by hand: Actions → Build → Run workflow. The installer is attached to the run.
 # - Push a version tag (git tag v0.1.0 && git push origin v0.1.0): the same build, then a draft
-#   release with both installers and that version's CHANGELOG section. Check it and publish it on
-#   the Releases page. There is no draft if a check or one of the builds fails.
+#   release with the installer and that version's CHANGELOG section. Check it and publish it on
+#   the Releases page. There is no draft if a check or the build fails.
 name: Build
 
 on:
@@ -33,11 +34,14 @@ jobs:
             runner: windows-latest
             artifact: snapter-windows-x64
             installer: target/release/bundle/nsis/snapter_*-setup.exe
+          # Turned off for now, because of the limit on Mac runners. To turn it on again, uncomment it,
+          # and the job rust-macos in ci.yml.
+          #
           # The runner has an Apple chip, and so do the Macs this is for.
-          - name: macOS Apple silicon
-            runner: macos-latest
-            artifact: snapter-macos-arm64
-            installer: target/release/bundle/dmg/snapter_*.dmg
+          # - name: macOS Apple silicon
+          #   runner: macos-latest
+          #   artifact: snapter-macos-arm64
+          #   installer: target/release/bundle/dmg/snapter_*.dmg
     defaults:
       run:
         shell: bash

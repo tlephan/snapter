@@ -23,7 +23,7 @@ npm run app:build      # release build + installer (renamed by scripts/rename-in
 - When piping cargo output, check `${PIPESTATUS[0]}`: the pipe's exit code hides build failures.
 - Debug builds of this crate use `opt-level = 1`, because pixel loops are far too slow without. Measure speed only in release builds.
 - Tauri is pinned to major version 2. Keep the `windows` and `objc2` crates at the versions Tauri uses, so they are built once.
-- The macOS app can only be linked, tested and run on a Mac. Without one, the job *Rust on macOS* of the CI workflow is the check: run it by hand on your branch.
+- The macOS app can only be linked, tested and run on a Mac. The job *Rust on macOS* of the CI workflow is turned off for now, because of the limit on Mac runners (commented out in `ci.yml`), so without a Mac nothing checks that code: say so when you change it.
 
 ## Definition of done
 
@@ -36,7 +36,7 @@ Before you report a change as finished:
 5. If you changed the installer, bundling or the version, `npm run app:build` works.
 6. README.md and ARCHITECTURE.md still describe reality, and user-visible changes have a line under `## Unreleased` in CHANGELOG.md.
 
-The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows. A Mac lints and tests the code for macOS. All use `--profile ci` (`src-tauri/Cargo.toml`), which compiles faster than `dev`.
+The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull request and every push to `main`. It lints and builds the Rust code on Ubuntu, for the target `x86_64-pc-windows-gnu`, and runs the Rust tests on Windows. The job that lints and tests the code for macOS on a Mac is turned off for now. All use `--profile ci` (`src-tauri/Cargo.toml`), which compiles faster than `dev`.
 
 ## Safety rules for local testing
 
@@ -86,7 +86,7 @@ The CI workflow (`.github/workflows/ci.yml`) repeats 1 and 2 for every pull requ
 ## Common tasks
 
 - **Version bump:** `package.json`, `package-lock.json` (both root entries), `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json`. The next build updates `src-tauri/Cargo.lock`; commit that too, or CI fails. In CHANGELOG.md, rename `## Unreleased` to `## <version> - <date>` and add a new, empty one. The landing page (`docs/index.html`) names no version: after the release build, copy the new installer over `docs/snapter_x64-setup.exe`, and correct the size on the page if it changed. Pushing `docs/` to `main` publishes it on GitHub Pages (`pages.yml`).
-- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) runs the checks of `ci.yml` and builds the installers for Windows and macOS, all at the same time, then creates a draft release with both if everything succeeds. A run by hand on `main` in the week before makes it faster: it keeps the compiled dependencies. Publishing it is up to the user.
+- **Release:** after the version bump is committed, push a tag `v<version>`. The Build workflow (`build.yml`) runs the checks of `ci.yml` and builds the installer for Windows, at the same time, then creates a draft release with it if everything succeeds. The installer for macOS is turned off for now (commented out in `build.yml`): build it on a Mac with `npm run app:build` and add it to the draft by hand. A run by hand on `main` in the week before makes it faster: it keeps the compiled dependencies. Publishing it is up to the user.
 - **App icons:** edit `app-icon.svg`, then run `npx tauri icon app-icon.svg`. Delete the generated `android/` and `ios/` folders.
 - **A tool, a setting, a command or a CLI option:** follow *Extending* in ARCHITECTURE.md.
 
