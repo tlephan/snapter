@@ -9,6 +9,7 @@ pub mod recycle;
 pub mod save_dialog;
 pub mod screen;
 pub mod shortcuts;
+pub mod web;
 
 use std::io;
 use std::path::Path;

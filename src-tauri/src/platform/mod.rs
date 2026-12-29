@@ -8,6 +8,7 @@
 //! - `recycle`      moves a folder to the Recycle Bin or the Trash, or leaves it
 //! - `save_dialog`  asks where to save a file
 //! - `shortcuts`    the default shortcuts, and whether the system keeps Print Screen for itself
+//! - `web`          asks a web server for something small, and how the installers for the system end
 //! - `agent`        how `snapter-cli` finds the app: the pipe between them, starting it, and the PATH
 //! - and a few functions and constants in the module itself
 //!

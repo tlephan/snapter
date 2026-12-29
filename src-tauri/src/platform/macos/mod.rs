@@ -15,6 +15,7 @@ pub mod recycle;
 pub mod save_dialog;
 pub mod screen;
 pub mod shortcuts;
+pub mod web;
 
 use std::fs::{self, DirBuilder, File};
 use std::io;

@@ -17,6 +17,7 @@
 //! - `tray`         notification-area icon and menu
 //! - `shortcuts`    system-wide shortcuts that start a capture
 //! - `commands`     the IPC surface used by the UI
+//! - `update`       looks for a new version on GitHub, the only use of the network
 //! - `cli`          command-line options
 //! - `agent`        gives captures to AI agents, through the program `snapter-cli`
 
@@ -40,6 +41,7 @@ mod shortcuts;
 #[cfg(test)]
 mod testing;
 mod tray;
+mod update;
 mod window_state;
 
 use std::io::{Read, Seek, SeekFrom};
@@ -62,6 +64,8 @@ pub const MAIN_WINDOW: &str = "main";
 const DEV_SERVER_PORT: u16 = 1430;
 /// The window went to the tray. The page doesn't notice, and a video would play on.
 const EVENT_HIDDEN: &str = "app:hidden";
+/// The window shows. The page can't tell: it has the focus in a window that was never shown, too.
+const EVENT_SHOWN: &str = "app:shown";
 /// Previews are loaded as `http://capture.localhost/<id>`, and recordings from
 /// `http://capture.localhost/video/<id>`. On macOS they start with `capture://localhost/` instead.
 const LIBRARY_SCHEME: &str = "capture";
@@ -83,6 +87,8 @@ pub struct AppState {
     pub store_lock: Mutex<()>,
     /// Held while a recording is cut.
     pub export_lock: Mutex<()>,
+    /// Held while GitHub is asked about new versions.
+    pub update_lock: Mutex<()>,
     pub writes: Writes,
     /// The file saved last, for "Show in folder".
     pub last_saved: Mutex<Option<PathBuf>>,
@@ -113,6 +119,7 @@ impl AppState {
             settings_lock: Mutex::new(()),
             store_lock: Mutex::new(()),
             export_lock: Mutex::new(()),
+            update_lock: Mutex::new(()),
             writes: Writes::default(),
             last_saved: Mutex::new(None),
             reveal: Reveal::default(),
@@ -252,6 +259,7 @@ pub fn reveal_main_window(app: &AppHandle) {
     let _ = window.show();
     let _ = window.unminimize();
     let _ = window.set_focus();
+    let _ = window.emit(EVENT_SHOWN, ());
 }
 
 /// Entry point of the app executable.
@@ -357,6 +365,8 @@ fn run_app(command: cli::Command) {
             commands::show_saved_file,
             commands::open_data_dir,
             commands::open_keyboard_settings,
+            commands::check_for_update,
+            commands::open_download_page,
             commands::save_settings,
             commands::pause_shortcuts,
             commands::save_tools,

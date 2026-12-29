@@ -39,7 +39,8 @@ type Toggle =
   | "closeToTray"
   | "launchAtStartup"
   | "autoDelete"
-  | "agentAccess";
+  | "agentAccess"
+  | "checkUpdates";
 
 /** The tab that a key leads to from `current`, as in any list of tabs; null if the key is for something else. */
 export function tabAfter<T>(tabs: readonly T[], current: T, key: string): T | null {
@@ -96,6 +97,7 @@ export class SettingsDialog {
       field.querySelector(".shortcut-off")!.addEventListener("click", () => void this.save({ [setting]: "" }));
     }
     byId("btn-keyboard-settings").addEventListener("click", () => void api.openKeyboardSettings());
+    byId("btn-download").addEventListener("click", () => void api.openDownloadPage());
     byId("keys").append(
       ...KEYS.flatMap(([keys, what]) => {
         const [dt, dd] = [document.createElement("dt"), document.createElement("dd")];
@@ -168,6 +170,14 @@ export class SettingsDialog {
     byId("snipping-note").hidden = !problems.printScreenTaken;
     // Seen from every tab.
     byId("tab-shortcuts").classList.toggle("attention", problems.unavailableShortcuts.length > 0 || problems.printScreenTaken);
+  }
+
+  /** Says that there is a new version, or no longer. */
+  showUpdate(version: string | null): void {
+    byId("update").hidden = version === null;
+    byId("update-version").textContent = version;
+    // Seen from every tab.
+    byId("tab-about").classList.toggle("attention", version !== null);
   }
 
   private note(text: string): void {

@@ -14,6 +14,7 @@ use crate::capture::Rect;
 use crate::error::AppResult;
 use crate::paths::write_atomic;
 use crate::shortcuts;
+use crate::update::LastCheck;
 use crate::window_state::WindowState;
 
 const CONFIG_VERSION: u32 = 1;
@@ -51,6 +52,8 @@ pub struct Settings {
     /// Give captures to AI agents that ask through `snapter-cli`. Off until the user wants it:
     /// what an agent gets usually goes to the company behind it.
     pub agent_access: bool,
+    /// Ask GitHub once a day whether there is a new version (`update.rs`).
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -76,6 +79,7 @@ impl Default for Settings {
             launch_at_startup: false,
             auto_delete: true,
             agent_access: false,
+            check_updates: true,
         }
     }
 }
@@ -123,14 +127,17 @@ pub struct Config {
     pub last_area: Option<Rect>,
     /// Where the last file was saved.
     pub save_folder: Option<PathBuf>,
+    /// What GitHub said last about new versions.
+    pub last_check: LastCheck,
 }
 
 impl Config {
-    /// The defaults, but nothing is deleted by itself: the user may have turned that off, and the
-    /// file that says so can't be read.
+    /// The defaults, but nothing is deleted by itself and nobody is asked about new versions: the
+    /// user may have turned that off, and the file that says so can't be read.
     fn in_place_of_unreadable() -> Self {
         let mut config = Self::default();
         config.settings.auto_delete = false;
+        config.settings.check_updates = false;
         config
     }
 }
@@ -223,6 +230,8 @@ mod tests {
         assert!(c.settings.open_editor && c.settings.auto_copy && c.settings.close_to_tray);
         assert!(c.settings.show_captures, "a config from before it existed");
         assert!(c.settings.auto_delete, "the same");
+        assert!(c.settings.check_updates, "and here");
+        assert_eq!(c.last_check, LastCheck::default());
         assert_eq!(c.settings.captures_position, "left");
         assert!(!c.settings.agent_access, "the user has to turn it on");
         assert!(!c.settings.record_microphone, "and this, too");
@@ -303,9 +312,10 @@ mod tests {
         let store = ConfigStore::load(path.clone());
         assert!(!store.is_new, "not a first start");
         assert!(dir.join("config.json.bad").exists());
+        let settings = store.snapshot().settings;
         assert!(
-            !store.snapshot().settings.auto_delete,
-            "it may have been turned off"
+            !settings.auto_delete && !settings.check_updates,
+            "they may have been turned off"
         );
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -343,6 +353,7 @@ mod tests {
         assert!(!store.is_new);
         let expected = Settings {
             auto_delete: false,
+            check_updates: false,
             ..Default::default()
         };
         assert_eq!(store.snapshot().settings, expected);

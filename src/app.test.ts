@@ -42,6 +42,7 @@ const settings: Settings = {
   launchAtStartup: false,
   autoDelete: true,
   agentAccess: false,
+  checkUpdates: true,
 };
 const capture = (id: string, change: Partial<CaptureInfo> = {}): CaptureInfo => ({
   id,
@@ -480,6 +481,101 @@ describe("old captures", () => {
     on("old_captures", () => ["c1"]);
     await pause(HOUR);
     expect(deleted()).toEqual(["c1"]);
+  });
+});
+
+describe("a new version", () => {
+  const HOUR = 60 * 60 * 1000;
+  const shown = () => [byId("btn-settings").classList.contains("attention"), !byId("update").hidden];
+  const setCheckUpdates = async (checkUpdates: boolean) => {
+    on("save_settings", ({ settings: wanted }) => ({ settings: wanted, unavailableShortcuts: [], printScreenTaken: false }));
+    const input = document.querySelector<HTMLInputElement>('[data-setting="checkUpdates"]')!;
+    if (input.checked !== checkUpdates) input.click();
+    await settle();
+  };
+
+  it("is looked for at the start and every hour, and told once", async () => {
+    await start();
+    await emit("app:shown");
+    expect([called("check_for_update").length, shown(), toasts()]).toEqual([1, [false, false], []]);
+    expect(byId("btn-settings").title).toBe("Settings (Ctrl+,)");
+    on("check_for_update", () => ({ version: "1.3.0", isNew: true }));
+    await pause(HOUR);
+    expect([called("check_for_update").length, shown(), toasts()]).toEqual([2, [true, true], ["Snapter 1.3.0 is available."]]);
+    expect(byId("btn-settings").title).toBe("Settings (Ctrl+,): Snapter 1.3.0 is available");
+    document.querySelector<HTMLElement>(".toast-action")!.click();
+    await pause(HOUR - 1000);
+    expect(called("open_download_page")).toHaveLength(1);
+
+    on("check_for_update", () => ({ version: "1.3.0", isNew: false }));
+    await pause(1000);
+    expect([called("check_for_update").length, shown(), toasts()]).toEqual([3, [true, true], []]);
+  });
+
+  it("is only marked when it was known before", async () => {
+    on("check_for_update", () => ({ version: "1.3.0", isNew: false }));
+    await start();
+    await emit("app:shown");
+    expect([shown(), toasts()]).toEqual([[true, true], []]);
+  });
+
+  it("is told when the window shows, if that was in the tray", async () => {
+    on("check_for_update", () => ({ version: "1.3.0", isNew: true }));
+    await start();
+    await pause(HOUR / 2);
+    // A newer one came out while the app was in the tray for days.
+    on("check_for_update", () => ({ version: "1.4.0", isNew: true }));
+    await pause(HOUR / 2);
+    expect([shown(), toasts()]).toEqual([[true, true], []]);
+    await emit("app:shown");
+    await emit("app:shown");
+    expect(toasts()).toEqual(["Snapter 1.4.0 is available."]);
+
+    await emit("app:hidden");
+    on("check_for_update", () => ({ version: "1.5.0", isNew: true }));
+    await pause(HOUR);
+    expect(toasts()).toEqual([]);
+    await emit("app:shown");
+    expect(toasts()).toEqual(["Snapter 1.5.0 is available."]);
+  });
+
+  it("isn't told once the user has turned that off", async () => {
+    on("check_for_update", () => ({ version: "1.3.0", isNew: true }));
+    await start();
+    await setCheckUpdates(false);
+    await emit("app:shown");
+    expect([shown(), toasts()]).toEqual([[false, false], []]);
+  });
+
+  it("isn't looked for when the user turned that off", async () => {
+    on("check_for_update", () => ({ version: "1.3.0", isNew: true }));
+    await start({ settings: { checkUpdates: false } });
+    await pause(HOUR);
+    expect([called("check_for_update").length, shown()]).toEqual([0, [false, false]]);
+    await setCheckUpdates(true);
+    expect([called("check_for_update").length, shown()]).toEqual([1, [true, true]]);
+    await setCheckUpdates(false);
+    expect([called("check_for_update").length, shown()]).toEqual([1, [false, false]]);
+  });
+
+  it("isn't shown when that is turned off while it is looked for", async () => {
+    let answer = (_: unknown) => {};
+    on("check_for_update", () => new Promise((resolve) => (answer = resolve)));
+    await start();
+    await setCheckUpdates(false);
+    answer({ version: "1.3.0", isNew: true });
+    await emit("app:shown");
+    expect([shown(), toasts()]).toEqual([[false, false], []]);
+  });
+
+  it("is looked for again after that failed", async () => {
+    fail("check_for_update", "no state");
+    await start();
+    expect([shown(), toasts()]).toEqual([[false, false], []]);
+    expect(called("log_frontend")[0]!.args).toEqual({ level: "warn", message: "couldn't check for a new version: no state" });
+    on("check_for_update", () => ({ version: "1.3.0", isNew: false }));
+    await pause(HOUR);
+    expect(shown()).toEqual([true, true]);
   });
 });
 

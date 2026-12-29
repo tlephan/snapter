@@ -26,6 +26,7 @@ const settings: Settings = {
   launchAtStartup: false,
   autoDelete: true,
   agentAccess: false,
+  checkUpdates: true,
 };
 const fine: ShortcutProblems = { unavailableShortcuts: [], printScreenTaken: false };
 
@@ -174,6 +175,20 @@ describe("the dialog", () => {
     await settle();
     expect(save.mock.calls[0]![0]).toMatchObject({ autoDelete: false });
     expect(toggle("autoDelete").checked).toBe(false);
+  });
+
+  it("says that there is a new version, and where to get it", async () => {
+    const it = make();
+    const marked = () => byId("tab-about").classList.contains("attention");
+    expect([byId("update").hidden, marked()]).toEqual([true, false]);
+    it.showUpdate("1.3.0");
+    expect([byId("update").hidden, marked()]).toEqual([false, true]);
+    expect(byId("update").textContent).toBe("Snapter 1.3.0 is available. Download");
+    const open = vi.spyOn(api, "openDownloadPage").mockResolvedValue();
+    byId("btn-download").click();
+    expect(open).toHaveBeenCalledOnce();
+    it.showUpdate(null);
+    expect([byId("update").hidden, marked()]).toEqual([true, false]);
   });
 
   it("puts the captures elsewhere, and shows them there", async () => {

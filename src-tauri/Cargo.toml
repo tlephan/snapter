@@ -40,6 +40,8 @@ fern = { version = "0.7", features = ["date-based"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
+# The versions that `update.rs` compares: the same crate as Tauri's own.
+semver = { version = "1", features = ["serde"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Images are encoded in Rust, off the UI thread (src/pixels.rs).
 png = "0.18"
@@ -60,6 +62,7 @@ windows = { version = "0.62", features = [
   "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",
   "Win32_Media_Multimedia",
+  "Win32_Networking_WinHttp",
   "Win32_Security_Authorization",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
