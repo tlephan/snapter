@@ -552,6 +552,8 @@ mod tests {
     use super::*;
     use std::rc::Rc;
 
+    use windows::Win32::UI::WindowsAndMessaging::{PeekMessageW, PM_REMOVE, WM_QUIT};
+
     use crate::record::bar::tests::{the_buttons_stay_where_they_are, view};
     use crate::record::bar::View;
     use crate::record::Finished;
@@ -567,6 +569,8 @@ mod tests {
         view: View,
         pressed: Rc<RefCell<Vec<Action>>>,
         ended: Rc<RefCell<bool>>,
+        /// It is over after this many seconds.
+        length: i64,
     }
 
     impl Model for Fake {
@@ -581,7 +585,7 @@ mod tests {
         }
         fn tick(&mut self) -> bool {
             self.view.elapsed += 1;
-            false
+            self.view.elapsed >= self.length
         }
         fn end_now(&mut self) {
             *self.ended.borrow_mut() = true;
@@ -602,6 +606,7 @@ mod tests {
             view: view(phase, 0),
             pressed: pressed.clone(),
             ended: Rc::clone(&ended),
+            length: 3,
         };
         let mut bar = Bar {
             hwnd: windows[0].0,
@@ -716,6 +721,71 @@ mod tests {
         bar.handle(WM_TIMER, WPARAM(1), LPARAM(0));
         assert_eq!(window_rect(bar.hwnd), before.offset(40, -30));
         assert_eq!(bar.handle(WM_ERASEBKGND, WPARAM(0), LPARAM(0)), None);
+    }
+
+    #[test]
+    fn esc_gives_up_and_other_keys_do_nothing() {
+        let (mut bar, _windows, pressed, _) = bar(Phase::Ready);
+        let focus = bar.buttons.focus;
+        bar.press_key(VIRTUAL_KEY(b'R'.into()));
+        assert!(pressed.borrow().is_empty() && bar.buttons.focus == focus);
+        bar.press_key(VK_ESCAPE);
+        assert_eq!(*pressed.borrow(), [Action::Cancel]);
+    }
+
+    #[test]
+    fn it_is_moved_by_everything_besides_its_buttons() {
+        let (mut bar, _windows, _, _) = bar(Phase::Running);
+        let window = window_rect(bar.hwnd);
+        let stop = bar.buttons.place_of(Action::Stop);
+        let mut hit = |x: i32, y: i32| {
+            let (x, y) = (window.x + x, window.y + y);
+            let at = LPARAM((y as isize) << 16 | (x as u16) as isize);
+            bar.handle(WM_NCHITTEST, WPARAM(0), at)
+        };
+        assert_eq!(hit(stop.x, stop.y), Some(HTCLIENT as isize));
+        assert_eq!(hit(1, 1), Some(HTCAPTION as isize));
+        // It keeps its size, which goes with the screen that is recorded.
+        assert_eq!(bar.handle(WM_DPICHANGED, WPARAM(0), LPARAM(0)), Some(0));
+        assert_eq!(window_rect(bar.hwnd), window);
+    }
+
+    #[test]
+    fn it_closes_when_the_recording_is_over() {
+        let (mut bar, _windows, _, _) = bar(Phase::Saving);
+        let is_over = || {
+            let mut message = MSG::default();
+            // SAFETY: `message` outlives the call, which only looks at this thread's messages.
+            unsafe { PeekMessageW(&mut message, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool()
+        };
+        for expected in [false, false, true] {
+            bar.handle(WM_TIMER, WPARAM(1), LPARAM(0));
+            assert_eq!(is_over(), expected);
+        }
+    }
+
+    #[test]
+    fn shows_what_is_going_to_be_recorded() {
+        let look = Look::new(1.0).unwrap();
+        let mut seen: Vec<Vec<u32>> = Vec::new();
+        for (sound, microphone, hovered) in [
+            (true, false, None),
+            (false, false, None),
+            (true, true, None),
+            (true, false, Some(Action::Record)),
+            (true, false, Some(Action::Sound)),
+        ] {
+            let mut shown = view(Phase::Ready, 0);
+            (shown.options.sound, shown.options.microphone) = (sound, microphone);
+            let mut buttons = Buttons::new(shown);
+            let (width, height) = buttons.arrange(&look);
+            buttons.hovered = hovered;
+            let image = Dib::new(width, height).unwrap();
+            draw(image.dc(), Rect::new(0, 0, width, height), &buttons, &look);
+            let pixels = image.pixels().to_vec();
+            assert!(!seen.contains(&pixels), "{sound} {microphone} {hovered:?}");
+            seen.push(pixels);
+        }
     }
 
     /// Everything that is drawn is on the bar, and different for each phase.

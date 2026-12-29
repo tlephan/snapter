@@ -203,6 +203,23 @@ describe("starting", () => {
   });
 });
 
+describe("the system's theme", () => {
+  it("is followed as soon as it changes", async () => {
+    const page = openPage();
+    let changed = () => {};
+    vi.stubGlobal("matchMedia", (query: string) => {
+      expect(query).toBe("(prefers-color-scheme: dark)");
+      return { addEventListener: (_: string, f: () => void) => (changed = f) };
+    });
+    await start();
+    document.documentElement.style.setProperty("--stage", "#101010");
+    page.canvas.calls.length = 0;
+    changed();
+    page.frame();
+    expect(page.canvas.of("fillRect")[0]!.with.fillStyle).toBe("#101010");
+  });
+});
+
 describe("captures", () => {
   it("come in with their pixels first, then their preview", async () => {
     await start();
@@ -459,6 +476,13 @@ describe("old captures", () => {
     on("delete_capture", () => undefined);
     await pause(HOUR);
     expect([deleted(), shots()]).toEqual([["c1", "c2"], ["c3", "c1"]]);
+  });
+
+  it("don't show up when Windows can't delete them and they weren't loaded yet", async () => {
+    on("old_captures", () => ["c0"]);
+    fail("delete_capture", "no Recycle Bin");
+    await start();
+    expect([deleted(), shots(), toasts()]).toEqual([["c0"], ["c3", "c2", "c1"], []]);
   });
 
   it("don't come back by scrolling while they are deleted", async () => {

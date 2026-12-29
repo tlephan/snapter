@@ -283,4 +283,31 @@ mod tests {
         assert_eq!(fs::read_dir(&home).unwrap().count(), 0);
         fs::remove_dir_all(&home).unwrap();
     }
+
+    #[test]
+    fn a_copy_replaces_a_file_as_a_whole_or_not_at_all() {
+        let dir = temp_home("copy");
+        let files = || fs::read_dir(&dir).unwrap().count();
+        let (from, to) = (dir.join("Recording.mp4"), dir.join("saved.mp4"));
+        let video: Vec<u8> = (0..300_000u32).map(|i| i as u8).collect();
+        fs::write(&from, &video).unwrap();
+        copy_atomic(&from, &to).unwrap();
+        assert!(fs::read(&to).unwrap() == video);
+        fs::write(&from, b"another one").unwrap();
+        copy_atomic(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), b"another one");
+        assert_eq!(fs::read(&from).unwrap(), b"another one", "it stays");
+        assert_eq!(files(), 2);
+
+        // The user deleted the recording while they chose where to save it.
+        let err = copy_atomic(&dir.join("gone.mp4"), &to).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::NotFound);
+        assert_eq!(fs::read(&to).unwrap(), b"another one");
+        // Nowhere to put it, and a folder in its place.
+        assert!(copy_atomic(&from, &dir.join("gone").join("saved.mp4")).is_err());
+        fs::create_dir(dir.join("folder")).unwrap();
+        assert!(copy_atomic(&from, &dir.join("folder")).is_err());
+        assert_eq!(files(), 3, "nothing unfinished is left");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

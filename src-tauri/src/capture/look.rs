@@ -163,4 +163,15 @@ mod tests {
         assert_eq!(dragging.hint, None);
         assert_eq!(dragging.label, "101 \u{d7} 101");
     }
+
+    #[test]
+    fn the_hint_says_what_the_area_is_for_and_how_to_get_out() {
+        let hints = [Purpose::Capture, Purpose::Agent, Purpose::Recording].map(Purpose::hint);
+        for hint in hints {
+            assert!(hint.contains("Esc: cancel") && hint.contains("Enter: whole screen"));
+        }
+        let says = |text: &str| hints.map(|hint| hint.contains(text));
+        assert_eq!(says("AI agent"), [false, true, false]);
+        assert_eq!(says("record"), [false, false, true]);
+    }
 }

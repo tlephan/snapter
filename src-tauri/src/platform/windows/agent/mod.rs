@@ -107,3 +107,34 @@ pub fn let_it_come_to_the_front(pipe: &Pipe) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_app_is_beside_the_program() {
+        let app = app().unwrap();
+        assert_eq!(app.file_name().unwrap(), "snapter.exe");
+        assert_eq!(app.parent(), std::env::current_exe().unwrap().parent());
+    }
+
+    #[test]
+    fn notices_when_the_app_has_ended() {
+        // A program of Windows that looks for a file of that name, finds none, and ends.
+        let system = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32");
+        let mut started = start(&system.join("where.exe"), Path::new("")).unwrap();
+        let since = Instant::now();
+        while !started.has_ended() {
+            assert!(since.elapsed() < Duration::from_secs(20));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn an_app_that_is_not_there_is_an_error() {
+        let nowhere = std::env::temp_dir().join("no such folder/snapter.exe");
+        assert!(start(&nowhere, Path::new("")).is_err());
+    }
+}

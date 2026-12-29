@@ -1,4 +1,5 @@
 // Shapes shared with Rust (`src-tauri/src`): keep them in sync with the structs named here.
+// The tests in Rust compare the names of the fields (`testing.rs`), but not their types.
 
 /** `library.rs`: CaptureInfo */
 export interface CaptureInfo {

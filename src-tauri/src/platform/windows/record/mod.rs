@@ -112,4 +112,13 @@ pub mod tests {
         |path, size| Writer::create(path, size, true),
         |path, size| Writer::start(path, size, true, false),
     ];
+
+    #[test]
+    fn says_what_is_missing() {
+        assert_eq!(
+            why_silent(&["the computer's sound", "the microphone"]),
+            "Windows didn't let Snapter record the computer's sound and the microphone, so it is \
+             missing."
+        );
+    }
 }
