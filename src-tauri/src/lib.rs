@@ -350,6 +350,7 @@ fn run_app(command: cli::Command) {
             commands::add_picture,
             commands::load_picture,
             commands::copy_image,
+            commands::clipboard_count,
             commands::save_image,
             commands::save_recording,
             commands::copy_recording,

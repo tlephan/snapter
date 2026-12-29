@@ -9,7 +9,8 @@ use std::time::Duration;
 use windows::core::w;
 use windows::Win32::Foundation::{GlobalFree, HANDLE};
 use windows::Win32::System::DataExchange::{
-    CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
+    CloseClipboard, EmptyClipboard, GetClipboardSequenceNumber, OpenClipboard,
+    RegisterClipboardFormatW, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
 use windows::Win32::System::Ole::{CF_DIB, CF_HDROP, DROPEFFECT_COPY};
@@ -48,6 +49,12 @@ pub fn copy_file(path: &Path) -> AppResult<()> {
         }
         put(CF_HDROP.0.into(), &list)
     }
+}
+
+/// A number that is another one after each change of the clipboard, by any program.
+pub fn change_count() -> i64 {
+    // SAFETY: a plain call. The clipboard doesn't have to be open.
+    unsafe { GetClipboardSequenceNumber() }.into()
 }
 
 /// A `DROPFILES` with one path: where the list starts, a point and a flag that mean nothing here,

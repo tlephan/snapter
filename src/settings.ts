@@ -16,6 +16,7 @@ const KEYS: readonly (readonly [string, string])[] = [
   ["V A T C R O L P H N B X", "Pick a tool"],
   ["Ctrl+A", "Select everything you drew"],
   ["Shift+Click", "Select one more, or one less"],
+  ["Ctrl+C / Ctrl+V", "Copy what is selected, and paste it on the same capture"],
   ["Ctrl+D", "Duplicate"],
   ["Delete", "Delete what is selected"],
   ["Arrows", "Move it by 1 pixel, with Shift by 10"],

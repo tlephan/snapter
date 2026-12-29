@@ -3,13 +3,13 @@ import {
   DASHES,
   EMPTY_DOC,
   SIZE_RANGE,
+  addCopies,
   blurArea,
   boundsOf,
   createItem,
   dashesAlong,
   dashesOf,
   dragHandle,
-  duplicateItems,
   handlesOf,
   hasLineStyle,
   isComplete,
@@ -318,10 +318,11 @@ describe("several at once", () => {
     const moved = replaceItems(doc, items.slice(0, 2).map((i) => translate(i, 5, 5)));
     expect(moved.items).toMatchObject([{ x: 5, y: 5 }, { x1: 15, y1: 5 }, { id: 3 }, { id: 4 }]);
     expect(moved.items[3]).toBe(items[3]);
-    const { doc: twice, copies } = duplicateItems(doc, [4, 1], 7);
+    const { doc: twice, copies } = addCopies(doc, [items[0]!, items[3]!], 7);
     expect(ids(twice)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(copies).toMatchObject([{ id: 5, type: "rect", x: 7, y: 7 }, { id: 6, type: "blur", x: 37, y: 7 }]);
     expect(ids(removeItems(twice, [1, 2, 3, 4]))).toEqual([5, 6]);
+    expect(addCopies(EMPTY_DOC, items.slice(1, 2), 7).doc.items, "also when it is gone").toEqual([{ ...translate(items[1]!, 7, 7), id: 1 }]);
   });
 
   it("take only what their type has", () => {
@@ -462,7 +463,7 @@ describe("pictures on a canvas", () => {
   });
 
   it("move, duplicate and take a shadow, but no color or size", () => {
-    const { doc, copies } = duplicateItems({ ...EMPTY_DOC, items: [picture] }, [1], 16);
+    const { doc, copies } = addCopies({ ...EMPTY_DOC, items: [picture] }, [picture], 16);
     expect(copies).toMatchObject([{ x: 416, y: 216, file: "picture-1.png", id: 2 }]);
     expect(pictureFiles(doc)).toEqual(["picture-1.png"]);
     const styled = withStyle(picture, { color: "#ff0000", shadow: true });

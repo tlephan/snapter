@@ -4,12 +4,12 @@
 import { History } from "./history";
 import {
   EMPTY_DOC,
+  addCopies,
   boundsOf,
   boxBetween,
   boxHandles,
   createItem,
   dragHandle,
-  duplicateItems,
   handlesOf,
   isWorthKeeping,
   itemAt,
@@ -366,10 +366,32 @@ export class Editor {
   }
 
   duplicateSelected(): void {
-    if (this.selection.length === 0) return;
-    const { doc, copies } = duplicateItems(this.doc, this.selected, 16 / Math.min(1, this.view.scale));
+    this.addCopies(this.doc.items.filter((i) => this.selected.includes(i.id)));
+  }
+
+  /**
+   * Adds copies of what was selected on this capture before, ready to be moved. Returns them: the
+   * next copies go beside these, not on top of them.
+   */
+  paste(items: readonly Item[]): readonly Item[] {
+    const { images } = this;
+    if (!images) return items;
+    this.abandon();
+    this.endTyping();
+    if (this.cropping) this.setTool("select");
+    // A picture that was removed from the canvas isn't loaded when the canvas is opened again.
+    const copies = this.addCopies(items.filter((i) => i.type !== "picture" || images.pictures.has(i.file)));
+    this.takeKeys();
+    return copies;
+  }
+
+  /** Puts copies of `items` on top, a little further right and down, and selects them. */
+  private addCopies(items: readonly Item[]): readonly Item[] {
+    if (items.length === 0) return items;
+    const { doc, copies } = addCopies(this.doc, items, 16 / Math.min(1, this.view.scale));
     this.selected = copies.map((i) => i.id);
     this.commit(doc);
+    return copies;
   }
 
   restackSelected(to: "front" | "back"): void {
