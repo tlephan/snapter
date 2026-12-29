@@ -4,7 +4,7 @@
 //! - `screen`       a picture of the screens (`Snapshot`), the monitors and the windows on them
 //! - `overlay`      shows that picture and lets the user pick (`select`)
 //! - `record`       what a recording needs: the pictures, the sound, the files, and the bar's windows
-//! - `clipboard`    puts an image or a file on the clipboard
+//! - `clipboard`    puts an image or a file on the clipboard, and tells whether it changed since
 //! - `recycle`      moves a folder to the Recycle Bin or the Trash, or leaves it
 //! - `save_dialog`  asks where to save a file
 //! - `shortcuts`    the default shortcuts, and whether the system keeps Print Screen for itself

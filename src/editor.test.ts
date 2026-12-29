@@ -85,6 +85,7 @@ describe("without a capture", () => {
     editor.zoomTo(2);
     editor.selectAll();
     editor.addPicture("picture-1.png", bitmap(9, 9));
+    editor.paste([rect(1, 0, 0)]);
     editor.setTool("crop");
     editor.resetCrop();
     editor.endCrop(true);
@@ -420,6 +421,49 @@ describe("the selection", () => {
     expect(editor.doc.items[3]).toMatchObject({ x: 36, y: 36 });
     editor.deleteSelected();
     expect(ids()).toEqual([1, 2, 3]);
+  });
+
+  it("is pasted as it was when it was copied, each time beside the last one", () => {
+    click(40, 40);
+    const copied = editor.selection;
+    editor.setStyle({ color: "#abcdef" });
+    editor.deleteSelected();
+    byId("btn-copy").focus();
+    const first = editor.paste(copied);
+    expect(document.activeElement, "Delete is for the copy").not.toBe(byId("btn-copy"));
+    expect(editor.paste(first)).toMatchObject([{ id: 5 }]);
+    expect(ids()).toEqual([2, 3, 4, 5]);
+    expect(selected()).toEqual([5]);
+    expect(editor.doc.items.slice(2)).toEqual([rect(4, 36, 36), rect(5, 52, 52)]);
+    editor.undo();
+    expect(ids(), "each is one step").toEqual([2, 3, 4]);
+  });
+
+  it("is pasted whatever is going on", () => {
+    const items = [rect(1, 20, 20)];
+    pointer("pointerdown", 40, 40);
+    pointer("pointermove", 90, 90);
+    editor.paste(items);
+    pointer("pointerup", 90, 90);
+    expect(editor.doc.items[0], "the drag ends").toMatchObject({ x: 20, y: 20 });
+    expect(selected()).toEqual([4]);
+    editor.setTool("rect");
+    editor.paste(items);
+    expect(editor.tool, "the next one can be drawn").toBe("rect");
+    editor.setTool("crop");
+    editor.paste(items);
+    expect([editor.tool, editor.cropSize, editor.doc.crop]).toEqual(["select", null, null]);
+    expect(selected()).toEqual([6]);
+  });
+
+  it("is not pasted when its picture isn't there any more", () => {
+    editor.addPicture("picture-1.png", bitmap(10, 10));
+    const copied = editor.selection;
+    expect(editor.paste(copied)).toMatchObject([{ id: 5, file: "picture-1.png" }]);
+    open();
+    events.onEdit.mockClear();
+    expect(editor.paste(copied)).toEqual([]);
+    expect(events.onEdit).not.toHaveBeenCalled();
   });
 
   it("selects nothing where there is nothing", () => {

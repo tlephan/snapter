@@ -52,7 +52,7 @@ A second launch is caught by `tauri-plugin-single-instance`: it hands its argume
 | `platform/macos/record/` | The same with AppKit panels (`bar.rs`), ScreenCaptureKit (`stream.rs`, `frames.rs`, `sound.rs`) and AVFoundation (`sound.rs` for the microphone, `media.rs`). |
 | `platform/…/screen.rs` | `Snapshot`: a picture of the screens (one GDI `BitBlt`), the monitors and their scaling, and the open windows with their titles. |
 | `platform/…/overlay.rs` | The full-screen window that shows the frozen picture and what `look.rs` says. |
-| `platform/…/clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). |
+| `platform/…/clipboard.rs` | Puts an image on the clipboard as `PNG` (exact, with transparency) and `CF_DIB` (for older programs), or a recording as a file (`CF_HDROP`). Also has the system's count of changes, which tells whether something else was copied since. |
 | `platform/…/recycle.rs` | Moves a folder to the Recycle Bin. Windows asks it before it deletes something, and it refuses what would be deleted for good. |
 | `platform/…/save_dialog.rs`, `platform/…/shortcuts.rs` | The system's *Save as* dialog; the default shortcuts, and who else uses Print Screen. |
 | `platform/windows/paint.rs` | Drawing with GDI, shared by the overlay and the bar. |
@@ -143,6 +143,8 @@ The recorded file never changes. What is cut out is in `edits.json`, as `cuts` i
 The document is a list of items in the image's own pixels, plus a crop. Items are never changed in place. Each change makes a new `Doc`, goes into `History`, is drawn on the next frame, and is queued in `Saver`. Items are drawn in layers (`layerOf` in `model.ts`): pictures, blurs, solid blurs, and everything else. Blur is computed from the captured image with the pictures on it, not from what is drawn over them. It takes the place of what it hides rather than being drawn on top: where a picture is see-through, so is its blur. For the same reason, a solid blur (a black box, `fill` in the item) has a layer above the others: an overlapping blur would put the blurred image in the place of the black. The editor keeps the squares of each blur from frame to frame (`BlurCache`); finished pictures and previews always make them again.
 
 `Saver` writes `edits.json` and then a new preview. A failed save is retried until it works. *Copy* and *Save* draw the document at full size (`render.ts` → `flatten`) and send the raw pixels to Rust, which encodes them.
+
+`Ctrl+C` always copies the finished picture, whatever is selected: what was just drawn is selected, and the picture is what other apps should get. `app.ts` keeps the selected items beside it (`copied`), with the clipboard's count of changes after the copy. `Ctrl+V` on the same capture asks for the count again (`clipboard_count`). If it is the same, nothing else was copied in any app, and the items are pasted; otherwise the picture on the clipboard is. On another capture it is always the picture, so that a finished one can go onto a canvas.
 
 ### Blank canvas
 

@@ -664,12 +664,10 @@ export function removeItems(doc: Doc, ids: readonly number[]): Doc {
   return { ...doc, items: items.map(moveUp) };
 }
 
-/** Adds copies of the items with these ids on top, `by` further right and down. */
-export function duplicateItems(doc: Doc, ids: readonly number[], by: number): { doc: Doc; copies: Item[] } {
+/** Adds copies of `items` on top, `by` further right and down. They may be gone from `doc` by now. */
+export function addCopies(doc: Doc, items: readonly Item[], by: number): { doc: Doc; copies: Item[] } {
   const first = nextId(doc.items);
-  const copies = doc.items
-    .filter((i) => ids.includes(i.id))
-    .map((item, n) => ({ ...translate(item, by, by), id: first + n }));
+  const copies = items.map((item, n) => ({ ...translate(item, by, by), id: first + n }));
   return { doc: { ...doc, items: [...doc.items, ...copies] }, copies };
 }
 

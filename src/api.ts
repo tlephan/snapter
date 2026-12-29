@@ -41,7 +41,10 @@ export const api = {
     const png = await invoke<ArrayBuffer>("load_picture", { id, name });
     return createImageBitmap(new Blob([png], { type: "image/png" }));
   },
-  copyImage: (image: Pixels) => sendImage<void>("copy_image", image),
+  /** Returns what `clipboardCount` says until something else is copied. */
+  copyImage: (image: Pixels) => sendImage<number>("copy_image", image),
+  /** Changes whenever something is copied, in any app. */
+  clipboardCount: () => invoke<number>("clipboard_count"),
   saveImage: (id: string, image: Pixels) => sendImage<string | null>("save_image", image, id),
   /** `keep` are the parts to save, in milliseconds. Without any, all of it is. */
   copyRecording: (id: string, keep: [number, number][]) => invoke<void>("copy_recording", { id, keep }),

@@ -18,6 +18,7 @@ import {
   type Doc,
   type DrawnType,
   type Fill,
+  type Item,
   type LineStyle,
 } from "./model";
 import { adapt, isCommand, local } from "./platform";
@@ -90,6 +91,11 @@ export class App {
   private isExporting = false;
   /** Everything that is being copied or saved. Quitting waits for it. */
   private readonly results = new Set<Promise<unknown>>();
+  /**
+   * What was selected on a capture when its picture was copied. `count` tells whether that is still
+   * what was copied last, in any app.
+   */
+  private copied: { id: string; items: readonly Item[]; count: Promise<number> } | null = null;
   /**
    * Some of what was drawn on the open capture couldn't be read, so it isn't shown. The next edit
    * makes what is shown the capture's edits.
@@ -448,12 +454,18 @@ export class App {
 
   /* ---------------------------------------------------------------- results */
 
-  private async copy(): Promise<void> {
+  /**
+   * Always copies the finished picture, also with something selected: what was just drawn is, and
+   * the picture is what other apps get. `items` can then be pasted on the same capture.
+   */
+  private async copy(items: readonly Item[] = []): Promise<void> {
     if (this.player.isOpen) return this.export("copy");
     const image = this.editor.render();
-    if (!image) return;
+    if (!image || !this.openId) return;
+    const count = this.track(api.copyImage(image));
+    this.copied = items.length > 0 ? { id: this.openId, items, count } : null;
     try {
-      await this.track(api.copyImage(image));
+      await count;
       this.say("Copied to the clipboard");
     } catch (err) {
       toast(`Couldn't copy: ${errorText(err)}`, { kind: "error" });
@@ -539,6 +551,27 @@ export class App {
     } finally {
       closeImages(images);
     }
+  }
+
+  /** `files` are the pictures on the clipboard. */
+  private async paste(files: readonly Blob[]): Promise<void> {
+    if (!(await this.pasteItems())) await this.takePictures(files);
+  }
+
+  /** Pastes what was selected with the last copy. Returns false if the clipboard is meant instead. */
+  private async pasteItems(): Promise<boolean> {
+    const { copied } = this;
+    // Not onto what is out of sight, under all captures.
+    if (!copied || copied.id !== this.openId || byId("strip").classList.contains("expanded")) return false;
+    try {
+      // In this order: the copy may still be on its way to the clipboard.
+      if ((await copied.count) !== (await api.clipboardCount())) return false;
+    } catch {
+      return false; // It never got there.
+    }
+    // Another capture may have been opened meanwhile.
+    if (copied.id === this.openId) copied.items = this.editor.paste(copied.items);
+    return true;
   }
 
   /** Adds pictures from files or the clipboard as new captures, and opens the last one. */
@@ -770,7 +803,7 @@ export class App {
     });
     document.addEventListener("paste", (e) => {
       if (isTyping(e.target)) return;
-      void this.takePictures(picturesIn(e.clipboardData));
+      void this.paste(picturesIn(e.clipboardData));
     });
     document.addEventListener("dragover", (e) => e.preventDefault());
     document.addEventListener("drop", (e) => {
@@ -819,7 +852,7 @@ export class App {
     const actions: Record<string, () => void> = {
       z: () => (e.shiftKey ? this.redo() : this.undo()),
       y: () => this.redo(),
-      c: () => void this.copy(),
+      c: () => void this.copy(editor.selection),
       s: () => void this.save(),
       o: () => byId("file").click(),
       n: () => {

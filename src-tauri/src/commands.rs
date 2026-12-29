@@ -286,15 +286,23 @@ pub async fn load_picture(app: AppHandle, id: String, name: String) -> AppResult
     .await
 }
 
-/// Puts the finished image, edits included, on the clipboard.
+/// Puts the finished image, edits included, on the clipboard. Returns what `clipboard_count` says
+/// until something else is copied.
 #[tauri::command]
-pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<()> {
+pub async fn copy_image(app: AppHandle, request: Request<'_>) -> AppResult<i64> {
     let image = image_of(&request)?;
     blocking(&app, move |state| {
         let _writing = state.writes.begin();
-        clipboard::copy_image(&image, &image.to_png()?)
+        clipboard::copy_image(&image, &image.to_png()?)?;
+        Ok(clipboard::change_count())
     })
     .await
+}
+
+/// Changes whenever something is copied, in any program. Says nothing about what it is.
+#[tauri::command]
+pub async fn clipboard_count() -> i64 {
+    clipboard::change_count()
 }
 
 /// Asks where to save the finished image and saves it, as PNG or JPEG by the name's ending.

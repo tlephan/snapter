@@ -823,6 +823,104 @@ describe("pictures", () => {
     expect(toasts()).toEqual(["There is no picture on the clipboard.", "Press Ctrl+V to paste the picture."]);
   });
 
+  describe("and what is selected", () => {
+    /** Counts what is copied, as the system does. */
+    let count: number;
+    const items = async () => {
+      await pause();
+      return (JSON.parse((called("save_edits").at(-1)!.args as { json: string }).json) as { items: Item[] }).items;
+    };
+    const copy = () => key({ key: "c", ctrlKey: true });
+    const show = async (id: string) => {
+      document.querySelector<HTMLElement>(`[data-id="${id}"] .shot-open`)!.click();
+      await settle();
+    };
+    beforeEach(() => {
+      count = 5;
+      on("copy_image", () => ++count);
+      on("clipboard_count", () => count);
+      edits.c3 = JSON.stringify({ version: 1, crop: null, items: [rect] });
+    });
+
+    it("are both copied, and what was selected is pasted", async () => {
+      await start();
+      await drag(40, 40, 40, 40);
+      await copy();
+      expect(called("copy_image"), "other apps get the picture").toHaveLength(1);
+      await send("paste", [file()]);
+      await send("paste", [file()]);
+      expect(await items()).toEqual([rect, { ...rect, id: 2, x: 36, y: 36 }, { ...rect, id: 3, x: 52, y: 52 }]);
+      expect(called("import_image")).toHaveLength(0);
+      expect(byId("panel-title").textContent).toBe("Box");
+    });
+
+    it("don't hide a picture that was copied since, in any app", async () => {
+      await start();
+      await drag(40, 40, 40, 40);
+      await copy();
+      count++;
+      await send("paste", [file()]);
+      expect(called("import_image")).toHaveLength(1);
+    });
+
+    it("are only the picture with nothing selected, or from the button", async () => {
+      await start();
+      await copy();
+      await send("paste", [file()]);
+      expect(called("import_image")).toHaveLength(1);
+      await show("c3");
+      await drag(40, 40, 40, 40);
+      await copy();
+      await click("btn-copy");
+      await send("paste", [file()]);
+      expect(called("import_image")).toHaveLength(2);
+      expect(called("save_edits")).toHaveLength(0);
+    });
+
+    it("are the picture on another capture, and what was selected back on the first", async () => {
+      await start();
+      await drag(40, 40, 40, 40);
+      await copy();
+      await show("c1");
+      await send("paste", [file()]);
+      expect(called("add_picture"), "onto the canvas").toHaveLength(1);
+      await show("c3");
+      await click("btn-all");
+      await send("paste", [file()]);
+      expect(called("import_image"), "it is out of sight").toHaveLength(1);
+      await show("c3");
+      await send("paste", [file()]);
+      expect(await items()).toHaveLength(2);
+    });
+
+    it("wait for the copy, and are the clipboard's when it fails", async () => {
+      await start();
+      await drag(40, 40, 40, 40);
+      let copied = (_: number) => {};
+      on("copy_image", () => new Promise((resolve) => (copied = resolve)));
+      await copy();
+      await send("paste", [file()]);
+      expect(called("clipboard_count"), "it would still be the old one").toHaveLength(0);
+      copied(count);
+      expect(await items()).toHaveLength(2);
+      await copy();
+      await send("paste", [file()]);
+      await show("c2");
+      copied(count);
+      await pause();
+      const saved = called("save_edits").map((c) => (c.args as { id: string }).id);
+      expect(saved, "nothing on the one that was opened meanwhile").not.toContain("c2");
+      await show("c3");
+      await drag(40, 40, 40, 40);
+      fail("copy_image", "clipboard in use");
+      await copy();
+      expect(called("import_image")).toHaveLength(0);
+      await send("paste", [file()]);
+      expect(called("import_image")).toHaveLength(1);
+      expect(toasts()).toEqual(["Couldn't copy: clipboard in use"]);
+    });
+  });
+
   it("come from a file", async () => {
     await start();
     const input = byId<HTMLInputElement>("file");

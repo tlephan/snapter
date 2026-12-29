@@ -32,6 +32,11 @@ pub fn copy_file(path: &Path) -> AppResult<()> {
     check(emptied().setString_forType(&address, kind))
 }
 
+/// A number that is another one after each change of the clipboard, by any program.
+pub fn change_count() -> i64 {
+    NSPasteboard::generalPasteboard().changeCount() as i64
+}
+
 /// The clipboard, ready for something new. macOS can hand what is copied to the user's other
 /// devices (Handoff). Captures are copied by themselves and stay here, so this is only for this Mac.
 fn emptied() -> Retained<NSPasteboard> {
