@@ -1,6 +1,6 @@
 [package]
 name = "snapter"
-version = "0.10.2"
+version = "0.10.3"
 description = "Snapter - fast, local screenshots with a simple editor"
 authors = ["Thanh LePhan"]
 license = "MIT"

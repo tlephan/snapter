@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+## 0.10.3 - 2026-12-30
+
 - **Settings are in tabs:** *General*, *Capture*, *Recording*, *Shortcuts*, *AI agents*, *Your captures* and *About*, in a list on the left. The tab of the shortcuts has a dot when one of them doesn't work.
 - **A damaged `edits.json` can no longer keep a capture from opening:** an item that is placed impossibly far away, or has a style that its kind doesn't have, is left out or opened without it. A text with a great many lines no longer stops the editor.
 - **`snapter-cli` can't wear the app out:** it answers at most 16 programs at a time, so one that connects again and again without asking anything no longer uses up the app's threads.
 - **A little faster:** saving and copying a capture, opening an older one, recording without the pointer or without sound, and hovering over long pen strokes.
+- This version comes with an installer for Windows only.
 
 ## 0.10.2 - 2026-12-29
 
