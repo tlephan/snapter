@@ -223,6 +223,10 @@ impl Recorder {
     }
 
     fn write_sound(&mut self, until: Time) -> AppResult<()> {
+        // Without sound the file has no place for it, and there is nothing to mix.
+        if self.mixer.sources.is_empty() {
+            return Ok(());
+        }
         let (samples, at) = self.mixer.take(&self.clock, until);
         self.writer.write_sound(&samples, at)
     }

@@ -159,7 +159,7 @@ They go one at a time, oldest first, the same way as when the user deletes one (
 ### Answering an AI agent
 
 1. `snapter-cli` connects to the pipe, which is a socket on a Mac. If there is none, it starts the app with `--minimized`, but only if `config.json` allows agents. The app is started without inherited handles: an agent reads the program's output until every copy of that handle is closed, so it would otherwise wait until the app quits.
-2. `agent/server.rs` answers each connection on a thread of its own. It checks *Settings → AI agents* for every request, and once more before the answer goes out: until then, it may have waited for other requests, for the page or for the user (`while_allowed`). Pictures are drawn one after the other, however many are asked for at once.
+2. `agent/server.rs` answers each connection on a thread of its own, at most 16 at a time: a program that connects and says nothing keeps its thread waiting. It checks *Settings → AI agents* for every request, and once more before the answer goes out: until then, it may have waited for other requests, for the page or for the user (`while_allowed`). Pictures are drawn one after the other, however many are asked for at once.
 3. For a capture, it emits `agent:draw`. The page draws it with `render.ts` → `flatten` and sends the pixels back (`drawn`), so an agent sees what *Copy* would give. This leaves the open capture, and what is being typed on it, alone. After a start it first waits until the page is ready. If some of the edits can't be read, the agent gets an error instead, also for the open capture: a blur may be missing. Which capture is open (`open`) only the page knows, so it says so with every change (`capture_opened`), the first time before it is ready.
 4. For `pick`, it runs the overlay, with a hint that says who asks. The capture goes to the library, but not to the clipboard or the editor.
 5. The picture is made to fit in 2000 × 2000 pixels, unless the full size was asked for, and goes back as PNG. `snapter-cli` writes the file.
@@ -224,7 +224,7 @@ GitHub runs both kinds of tests, the lints and the format check for every pull r
 ## Extending
 
 - **A tool:** add its item type to `model.ts` (creation, bounds, hit test, handles), draw it in `render.ts`, list it in `tools.ts` with a free key, and give it an icon. Older `edits.json` files must still open; `version` changes only if they can't.
-- **A setting:** field in `config.rs` → `Settings` (with its default) and in `types.ts`, a control in `index.html`, and a line in `settings.ts`. Apply it in `commands.rs` → `apply_settings` if it affects the OS.
+- **A setting:** field in `config.rs` → `Settings` (with its default) and in `types.ts`, a control in `index.html`, in the tab of the Settings that it belongs to, and a line in `settings.ts`. Apply it in `commands.rs` → `apply_settings` if it affects the OS.
 - **A command:** function in `commands.rs`, registered in `lib.rs`, wrapped in `api.ts`.
 - **A command-line option:** `cli.rs` (parser, help and tests) and the README.
 - **Something for AI agents:** a `Request` in `agent/mod.rs`, its answer in `agent/server.rs`, and the command with its help and tests in `agent/program.rs`. The help is all an agent has to go by. An MCP server would be another front end for the same requests.

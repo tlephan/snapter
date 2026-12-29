@@ -216,8 +216,8 @@ export function reshape(item: Item, from: Point, to: Point, even: boolean): Item
 }
 
 function addPoint(item: StrokeItem, p: Point): StrokeItem {
-  const [x = 0, y = 0] = item.points.slice(-2);
-  return Math.hypot(p.x - x, p.y - y) < MIN_STEP ? item : { ...item, points: [...item.points, p.x, p.y] };
+  const [x, y] = [item.points.at(-2) ?? 0, item.points.at(-1) ?? 0];
+  return Math.hypot(p.x - x, p.y - y) < MIN_STEP ? item : { ...item, points: item.points.concat(p.x, p.y) };
 }
 
 /** Whether a finished drag made something worth keeping, rather than a click with a shaky hand. */
@@ -307,19 +307,35 @@ export function boundsOf(item: Item, measure: Measure): Rect {
     case "picture":
       return { x: item.x, y: item.y, w: item.w, h: item.h };
     case "pen":
-    case "marker": {
-      const xs = item.points.filter((_, i) => i % 2 === 0);
-      const ys = item.points.filter((_, i) => i % 2 === 1);
-      const min = (v: number[]) => v.reduce((a, b) => Math.min(a, b), Infinity);
-      const max = (v: number[]) => v.reduce((a, b) => Math.max(a, b), -Infinity);
-      return boxBetween({ x: min(xs), y: min(ys) }, { x: max(xs), y: max(ys) });
-    }
+    case "marker":
+      return strokeBounds(item);
     case "text":
     case "callout":
       return textBox(item, measure);
     case "step":
       return { x: item.x - item.size / 2, y: item.y - item.size / 2, w: item.size, h: item.size };
   }
+}
+
+/** Items are never changed in place, so the box of a stroke is found once: the pointer asks for it on every move. */
+const STROKE_BOUNDS = new WeakMap<StrokeItem, Rect>();
+
+function strokeBounds(item: StrokeItem): Rect {
+  let box = STROKE_BOUNDS.get(item);
+  if (!box) {
+    let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity];
+    const { points } = item;
+    for (let i = 0; i + 1 < points.length; i += 2) {
+      const [x, y] = [points[i]!, points[i + 1]!];
+      left = Math.min(left, x);
+      top = Math.min(top, y);
+      right = Math.max(right, x);
+      bottom = Math.max(bottom, y);
+    }
+    box = boxBetween({ x: left, y: top }, { x: right, y: bottom });
+    STROKE_BOUNDS.set(item, box);
+  }
+  return { ...box };
 }
 
 function inside(r: Rect, p: Point, margin = 0): boolean {
@@ -345,6 +361,8 @@ export function isOn(item: Item, p: Point, slack: number, measure: Measure): boo
     case "pen":
     case "marker": {
       const reach = item.size / 2 + slack;
+      // Far from all of it: no need to look at each part.
+      if (!inside(strokeBounds(item), p, reach)) return false;
       const { points } = item;
       for (let i = 0; i + 1 < points.length; i += 2) {
         const [x, y] = [points[i]!, points[i + 1]!];
@@ -693,6 +711,9 @@ export function visibleArea(doc: Doc, image: Size): Rect {
 }
 
 const num = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+/** No picture is this large. Further out, an item is broken, and drawing its dashes could take all the memory. */
+const FARTHEST = 1e6;
+const place = (v: unknown): v is number => num(v) && Math.abs(v) <= FARTHEST;
 const COLOR = /^#[0-9a-f]{6}$/i;
 
 /** The files of the pictures on a capture. */
@@ -755,25 +776,28 @@ const PICTURE_FILE = /^picture-\d{1,3}\.png$/;
 function parseItem(value: unknown): Item | null {
   if (typeof value !== "object" || value === null) return null;
   const v = value as Record<string, unknown>;
+  if (typeof v.type !== "string") return null;
   const type = v.type as ItemType;
   const numbers = Object.hasOwn(NUMBERS, type) ? NUMBERS[type] : null;
-  if (!numbers || !numbers.every((key) => num(v[key]))) return null;
+  if (!numbers || !numbers.every((key) => place(v[key]))) return null;
   if (!num(v.id) || !num(v.size) || typeof v.color !== "string" || !COLOR.test(v.color)) return null;
   if ((type === "text" || type === "callout") && typeof v.text !== "string") return null;
   if (type === "pen" || type === "marker") {
     const p = v.points;
-    if (!Array.isArray(p) || p.length < 4 || p.length % 2 !== 0 || !p.every(num)) return null;
+    if (!Array.isArray(p) || p.length < 4 || p.length % 2 !== 0 || !p.every(place)) return null;
   }
+  // Only what was checked: a fill or a line style of a type that has none would reach the panel as it is.
+  const { fill: _fill, lineStyle: _lineStyle, ...known } = v;
   if (type === "picture") {
     if (typeof v.file !== "string" || !PICTURE_FILE.test(v.file) || !((v.w as number) > 0 && (v.h as number) > 0)) return null;
-    return { ...v, ...PICTURE_STYLE, shadow: v.shadow === true } as Item;
+    return { ...known, ...PICTURE_STYLE, shadow: v.shadow === true } as Item;
   }
   const [min, max] = SIZE_RANGE[type];
   const fill = v.fill === "tint" || v.fill === "solid" ? v.fill : "none";
   // Drawings from older versions have no line style.
   const lineStyle = isLineStyle(v.lineStyle) ? v.lineStyle : "solid";
   return {
-    ...v,
+    ...known,
     size: Math.min(max, Math.max(min, v.size)),
     shadow: v.shadow === true,
     ...(hasFill(type) ? { fill } : {}),

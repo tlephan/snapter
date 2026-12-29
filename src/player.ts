@@ -33,6 +33,8 @@ export class Player {
   private at = 0;
   /** The last place that was asked for while the video was looking for another one. */
   private next: number | null = null;
+  /** What the marks of the cuts on the timeline were made from. */
+  private shown: { cuts: Cuts; length: number } | null = null;
 
   constructor(private readonly events: PlayerEvents) {
     const { video, timeline } = this;
@@ -217,8 +219,10 @@ export class Player {
     const edge = (e.target as Element).closest<HTMLElement>("[data-edge]")?.dataset.edge as Edge | undefined;
     const goesOn = !video.paused;
     this.pause();
+    // Measured once: the timeline keeps its place while the pointer is held, and asking again on
+    // every move would lay out the page each time.
+    const box = timeline.getBoundingClientRect();
     const move = (e: PointerEvent) => {
-      const box = timeline.getBoundingClientRect();
       const at = ((e.clientX - box.left) / box.width) * this.length;
       if (edge) {
         // They can't pass each other.
@@ -258,15 +262,19 @@ export class Player {
   private showRange(): void {
     this.place("--from", this.range.from);
     this.place("--to", this.range.to);
-    byId("timeline-cuts").replaceChildren(
-      ...this.cuts.map(({ from, to }) => {
-        const el = document.createElement("i");
-        el.title = `Cut out: ${duration(from, true)} to ${duration(to, true)}`;
-        el.style.left = `${(from / this.length) * 100}%`;
-        el.style.width = `${((to - from) / this.length) * 100}%`;
-        return el;
-      }),
-    );
+    // Dragging an end of the selection comes here on every move, and changes no cut.
+    if (this.shown?.cuts !== this.cuts || this.shown.length !== this.length) {
+      this.shown = { cuts: this.cuts, length: this.length };
+      byId("timeline-cuts").replaceChildren(
+        ...this.cuts.map(({ from, to }) => {
+          const el = document.createElement("i");
+          el.title = `Cut out: ${duration(from, true)} to ${duration(to, true)}`;
+          el.style.left = `${(from / this.length) * 100}%`;
+          el.style.width = `${((to - from) / this.length) * 100}%`;
+          return el;
+        }),
+      );
+    }
     this.events.onChange();
   }
 

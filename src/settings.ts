@@ -41,8 +41,18 @@ type Toggle =
   | "autoDelete"
   | "agentAccess";
 
+/** The tab that a key leads to from `current`, as in any list of tabs; null if the key is for something else. */
+export function tabAfter<T>(tabs: readonly T[], current: T, key: string): T | null {
+  const at = tabs.indexOf(current);
+  const steps: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: tabs.length - 1 };
+  if (tabs.length === 0 || !Object.hasOwn(steps, key)) return null;
+  // Past the last one it goes on with the first.
+  return tabs[(steps[key]! + tabs.length) % tabs.length]!;
+}
+
 export class SettingsDialog {
   private readonly dialog = byId<HTMLDialogElement>("settings");
+  private readonly tabs = [...byId("settings-tabs").querySelectorAll<HTMLButtonElement>('[role="tab"]')];
   /** Ends the recording of a shortcut in progress. */
   private stopRecording: (() => void) | null = null;
 
@@ -53,6 +63,17 @@ export class SettingsDialog {
   ) {
     byId("btn-settings-close").addEventListener("click", () => this.dialog.close());
     this.dialog.addEventListener("close", () => this.stopRecording?.());
+    byId("settings-tabs").addEventListener("click", (e) => {
+      const tab = (e.target as Element).closest<HTMLButtonElement>('[role="tab"]');
+      if (tab) this.select(tab);
+    });
+    byId("settings-tabs").addEventListener("keydown", (e) => {
+      const tab = tabAfter(this.tabs, this.selected, e.key);
+      if (!tab) return;
+      e.preventDefault();
+      this.select(tab);
+      tab.focus();
+    });
     // A click beside the dialog closes it.
     this.dialog.addEventListener("pointerdown", (e) => {
       if (e.target === this.dialog) this.dialog.close();
@@ -97,6 +118,25 @@ export class SettingsDialog {
     byId("shortcut-note").hidden = true;
     this.show();
     this.dialog.showModal();
+    // On the tab it was left on, not on the first one.
+    this.selected.focus();
+  }
+
+  private get selected(): HTMLButtonElement {
+    return this.tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? this.tabs[0]!;
+  }
+
+  /** Shows what belongs to a tab, and nothing else. */
+  private select(selected: HTMLButtonElement): void {
+    if (selected === this.selected) return;
+    for (const tab of this.tabs) {
+      const on = tab === selected;
+      tab.setAttribute("aria-selected", String(on));
+      // Tab leaves the list, and the arrow keys move in it.
+      tab.tabIndex = on ? 0 : -1;
+      byId(`settings-panel-${tab.dataset.tab}`).hidden = !on;
+    }
+    byId("settings-panels").scrollTop = 0;
   }
 
   /** They were changed elsewhere: on the bar of a recording. */
@@ -126,6 +166,8 @@ export class SettingsDialog {
       this.note(`Another app uses ${names}, so it doesn't work here. Choose other keys.`);
     }
     byId("snipping-note").hidden = !problems.printScreenTaken;
+    // Seen from every tab.
+    byId("tab-shortcuts").classList.toggle("attention", problems.unavailableShortcuts.length > 0 || problems.printScreenTaken);
   }
 
   private note(text: string): void {

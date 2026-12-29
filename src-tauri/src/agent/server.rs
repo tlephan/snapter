@@ -2,8 +2,9 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufReader, Write};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde::Serialize;
@@ -24,6 +25,31 @@ const EVENT_DRAW: &str = "agent:draw";
 /// How long the page may take to load, when the app was only just started for this.
 const PAGE_TIMEOUT: Duration = Duration::from_secs(30);
 const DRAW_TIMEOUT: Duration = Duration::from_secs(30);
+/// How many programs are answered at a time. Each has a thread that waits for it, also for one
+/// that connects and then says nothing: without a limit, such a program could use them all up.
+const MAX_CLIENTS: usize = 16;
+
+/// Counts the programs that are being answered.
+#[derive(Clone, Default)]
+struct Clients(Arc<AtomicUsize>);
+
+/// The place of one program. It is free again when this is dropped.
+struct Place(Clients);
+
+impl Clients {
+    /// None if `most` are being answered already.
+    fn take(&self, most: usize) -> Option<Place> {
+        // Counted first, and given back by `Drop` if that was one too many.
+        let place = Place(self.clone());
+        (self.0.fetch_add(1, Ordering::SeqCst) < most).then_some(place)
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0 .0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 /// Starts listening. Also while access is off, to say so.
 pub fn start(app: &AppHandle) {
@@ -36,17 +62,27 @@ pub fn start(app: &AppHandle) {
                 Ok(listener) => listener,
                 Err(err) => return log::error!("snapter-cli can't reach the app: {err}"),
             };
+            let clients = Clients::default();
             loop {
                 match listener.accept() {
                     Ok(client) => {
+                        // Dropping it closes the pipe: the program sees that it got no answer.
+                        let Some(place) = clients.take(MAX_CLIENTS) else {
+                            log::warn!("too many programs ask at the same time");
+                            continue;
+                        };
                         let app = app.clone();
                         // A thread of its own: it may have to wait for the user to pick something.
-                        std::thread::spawn(move || {
+                        let spawned = std::thread::Builder::new().spawn(move || {
+                            let _place = place;
                             let answer = |request| answer(&app, request);
                             if let Err(err) = serve(&client, answer) {
                                 log::warn!("a request of snapter-cli got no answer: {err}");
                             }
                         });
+                        if let Err(err) = spawned {
+                            log::warn!("a request of snapter-cli got no answer: {err}");
+                        }
                     }
                     Err(err) => {
                         log::warn!("a program could not connect: {err}");
@@ -344,6 +380,16 @@ mod tests {
 
     fn image(width: u32, height: u32) -> Pixels {
         Pixels::new(width, height, vec![200; (width * height * 4) as usize]).unwrap()
+    }
+
+    #[test]
+    fn only_so_many_programs_are_answered_at_a_time() {
+        let clients = Clients::default();
+        let first = clients.take(2).unwrap();
+        let _second = clients.take(2).unwrap();
+        assert!(clients.take(2).is_none());
+        drop(first);
+        assert!(clients.take(2).is_some(), "a place is free again");
     }
 
     #[test]

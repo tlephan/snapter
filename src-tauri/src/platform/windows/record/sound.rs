@@ -18,6 +18,8 @@ use crate::record::sound::{to_time, Frame, Kind, RATE};
 pub struct Device {
     kind: Kind,
     id: String,
+    /// Kept to ask which device is in use, every second.
+    devices: IMMDeviceEnumerator,
     client: IAudioClient,
     capture: IAudioCaptureClient,
 }
@@ -40,7 +42,10 @@ impl Device {
             Kind::Computer => convert | AUDCLNT_STREAMFLAGS_LOOPBACK,
             Kind::Microphone => convert,
         };
-        let device = current(kind)?;
+        // SAFETY: a plain call; COM is set up on the threads that get here.
+        let devices: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        let device = current(&devices, kind)?;
         // SAFETY: `format` outlives the call it is given to.
         unsafe {
             let client: IAudioClient = device.Activate(CLSCTX_ALL, None)?;
@@ -50,6 +55,7 @@ impl Device {
             Ok(Self {
                 kind,
                 id: id_of(&device)?,
+                devices,
                 client,
                 capture,
             })
@@ -58,7 +64,7 @@ impl Device {
 
     /// Whether Windows still uses this one. It doesn't after headphones were plugged in, say.
     pub fn is_current(&self) -> bool {
-        let id = current(self.kind)
+        let id = current(&self.devices, self.kind)
             .map_err(AppError::from)
             .and_then(|d| id_of(&d));
         id.is_ok_and(|id| id == self.id)
@@ -101,16 +107,13 @@ impl Drop for Device {
 }
 
 /// The device that Windows uses for this now.
-fn current(kind: Kind) -> windows::core::Result<IMMDevice> {
+fn current(devices: &IMMDeviceEnumerator, kind: Kind) -> windows::core::Result<IMMDevice> {
     let flow = match kind {
         Kind::Computer => eRender,
         Kind::Microphone => eCapture,
     };
-    // SAFETY: plain calls; COM is set up on the threads that get here.
-    unsafe {
-        let devices: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        devices.GetDefaultAudioEndpoint(flow, eConsole)
-    }
+    // SAFETY: a plain call.
+    unsafe { devices.GetDefaultAudioEndpoint(flow, eConsole) }
 }
 
 fn id_of(device: &IMMDevice) -> AppResult<String> {

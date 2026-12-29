@@ -34,7 +34,7 @@ It does the same on both systems. This page describes Windows; [On a Mac](#on-a-
 
   Arrows, lines, the outlines of rectangles and ellipses, the pen and the highlighter can be solid, dashed or dotted: choose a *Line style* in the panel. Every tool remembers its color, size and style. Undo and redo, duplicate, bring to front, nudge with the arrow keys, and zoom with `Ctrl+scroll`. To move, recolor, duplicate or delete several things together, drag a frame around them with *Select*, or add one after the other with `Shift+click`. While you are zoomed in, hold `Shift` for the frame, too. `Ctrl+A` selects everything you drew. `Ctrl+C` and `Ctrl+V` add a copy of what is selected to the same capture.
 - **Nothing is final.** The capture itself is never changed: arrows can be moved, text rewritten and a crop undone, also weeks later.
-- **Your captures stay at hand** in a column beside the picture, and all together under *All captures*. If you prefer them in a row along the bottom, choose *Settings → All captures panel → Bottom*. The arrow next to *All captures* hides them when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin. On a drive without one, such as a network drive, Snapter doesn't delete them.
+- **Your captures stay at hand** in a column beside the picture, and all together under *All captures*. If you prefer them in a row along the bottom, choose *Settings → General → All captures panel → Bottom*. The arrow next to *All captures* hides them when you want more room for the picture. Edits are saved as you make them. Deleted captures go to the Recycle Bin. On a drive without one, such as a network drive, Snapter doesn't delete them.
 - **Old captures clean up after themselves.** Captures and recordings older than 60 days go to the Recycle Bin, counted from when they were taken. Snapter looks for them when it starts and every hour. The one that is open stays. To keep a single one, point at its preview and click the bookmark. To keep them all, turn off *Settings → Your captures → Delete captures older than 60 days*.
 - **Copy or save the result.** `Ctrl+C` copies the picture with everything on it, also when something is selected; `Ctrl+S` saves it as PNG or JPEG.
 - **Record a video.** *Record*, next to *Capture*, or `Ctrl+Shift+Print Screen`. Pick an area, a window or the whole screen as for a capture, then:
@@ -90,9 +90,9 @@ In the window, `Command` takes the place of `Ctrl`. The tray icon is in the menu
 | Capture the same area again | `Shift+Print Screen` |
 | Start or stop a recording | `Ctrl+Shift+Print Screen` |
 
-They work while Snapter is running, also when it is only in the tray. Turn on *Settings → Start with Windows* to have them after every restart.
+They work while Snapter is running, also when it is only in the tray. Turn on *Settings → General → Start with Windows* to have them after every restart.
 
-Change them or turn them off in *Settings*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E` / `G`, or `Ctrl+Shift+F9` / `F10` / `F11` / `F12`.
+Change them or turn them off in *Settings → Shortcuts*. If another app already uses one of them when Snapter first starts, it picks a free one instead: `Win+Shift+X` / `F` / `E` / `G`, or `Ctrl+Shift+F9` / `F10` / `F11` / `F12`.
 
 - **Windows opens its Snipping Tool with `Print Screen`** on many computers. Settings then says so, with a link to the Windows setting that turns it off.
 - **Other screenshot apps**, can listen to `Print Screen` without Windows knowing. Then both react. Change the key in one of them.
@@ -159,7 +159,7 @@ All but `list` write a PNG file and print its path. Without `--out <file>`, it g
 └── logs\                    one file per day, kept for 14 days
 ```
 
-*Settings → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you keep them or turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`. Outside of your user folder, other users of the computer may be able to open it.
+*Settings → Your captures → Open folder* takes you there. Captures older than 60 days go to the Recycle Bin, unless you keep them or turn that off in *Settings*. To back up your captures, copy the folder. To keep it somewhere else, set the environment variable `SNAPTER_HOME`. Outside of your user folder, other users of the computer may be able to open it.
 
 > **Blur, crop and cuts apply to what you copy and save, not to the library.** `image.png`, the pictures on a canvas and the recorded video still have everything in them. Share what you copied or saved, not the library folder. To hide a secret for good, delete the capture and empty the Recycle Bin.
 >
