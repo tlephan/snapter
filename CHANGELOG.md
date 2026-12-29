@@ -2,7 +2,10 @@
 
 ## Unreleased
 
+## 0.10.2 - 2026-12-29
+
 - **Copy and paste what you drew:** select a shape, a text or several things, press `Ctrl+C`, then `Ctrl+V` for each copy you want on the same capture. Other apps still get the finished picture from `Ctrl+C`, and a picture you copied since then is pasted as before.
+- This version comes with an installer for Windows only.
 
 ## 0.10.1 - 2026-12-29
 
