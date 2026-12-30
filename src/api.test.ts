@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import commandsRs from "../src-tauri/src/commands.rs?raw";
+import libRs from "../src-tauri/src/lib.rs?raw";
 import { api, errorText, previewUrl, videoUrl } from "./api";
+import type { Pixels, Settings } from "./types";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined) }));
 const rust = vi.mocked(invoke);
@@ -41,6 +44,65 @@ it("captures at once unless told otherwise, and never fails to log", async () =>
   expect(rust.mock.calls.map((c) => c[1])).toEqual([{ mode: "area", delaySeconds: 0 }, { mode: "screen", delaySeconds: 3 }]);
   rust.mockRejectedValueOnce("closed");
   await expect(api.log("warn", "x")).resolves.toBeUndefined();
+});
+
+it("asks for the commands that Rust has, with what they take", async () => {
+  const image: Pixels = { width: 1, height: 1, data: new Uint8ClampedArray(4) };
+  const uses: { [K in keyof typeof api]: Parameters<(typeof api)[K]> } = {
+    bootstrap: [],
+    capture: ["area"],
+    recordVideo: [],
+    listCaptures: ["c1"],
+    loadImage: ["c1"],
+    loadEdits: ["c1"],
+    saveEdits: ["c1", "{}"],
+    saveThumb: ["c1", image],
+    oldCaptures: [],
+    deleteCapture: ["c1"],
+    keepCapture: ["c1", true],
+    captureOpened: [null],
+    importImage: [image],
+    newCanvas: [],
+    addPicture: ["c1", image],
+    loadPicture: ["c1", "picture-1.png"],
+    copyImage: [image],
+    clipboardCount: [],
+    saveImage: ["c1", image],
+    copyRecording: ["c1", []],
+    saveRecording: ["c1", []],
+    showSavedFile: [],
+    openDataDir: [],
+    openKeyboardSettings: [],
+    checkForUpdate: [],
+    openDownloadPage: [],
+    saveSettings: [{} as Settings],
+    pauseShortcuts: [true],
+    saveTools: [{}],
+    appReady: [],
+    showWindow: [],
+    drawn: [1, image],
+    notDrawn: [1, "no"],
+    quitRequestReceived: [],
+    quitApp: [],
+    log: ["info", "x"],
+  };
+  vi.stubGlobal("createImageBitmap", async () => null);
+  rust.mockResolvedValue(new ArrayBuffer(8));
+  for (const [name, args] of Object.entries(uses)) await (api[name as keyof typeof api] as (...args: unknown[]) => Promise<unknown>)(...args);
+  rust.mockResolvedValue(undefined);
+  // An image is sent as bytes, and not as an argument with a name.
+  const asked = rust.mock.calls.map(([command, args]) => [command, args instanceof Uint8Array ? [] : Object.keys(args ?? {}).sort()]);
+
+  const camelCase = (name: string) => name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase());
+  // What Tauri fills in by itself.
+  const own = ["AppHandle", "State", "WebviewWindow", "Request"];
+  const taken = [...commandsRs.matchAll(/#\[tauri::command\]\s+pub (?:async )?fn (\w+)\(([^]*?)\)(?: ->| \{)/g)].map(([, command, list]) => {
+    const args = [...list!.matchAll(/(\w+): (\w+)/g)].filter(([, , type]) => !own.includes(type!));
+    return [command, args.map(([, name]) => camelCase(name!)).sort()];
+  });
+  expect(Object.fromEntries(asked)).toEqual(Object.fromEntries(taken));
+  const registered = [...libRs.matchAll(/^ +commands::(\w+),$/gm)].map(([, command]) => command);
+  expect(registered.sort()).toEqual(taken.map(([command]) => command).sort());
 });
 
 it("asks for a preview by id and version", () => {

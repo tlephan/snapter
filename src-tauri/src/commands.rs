@@ -705,7 +705,7 @@ pub fn log_frontend(level: String, message: String) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TestApp;
+    use crate::testing::{assert_page_knows, TestApp};
 
     #[test]
     fn the_name_picks_the_format() {
@@ -886,5 +886,32 @@ mod tests {
         let problems = serde_json::to_value(shortcut_problems(&app)).unwrap();
         assert_eq!(problems["unavailableShortcuts"][0], "PrintScreen");
         assert!(problems["printScreenTaken"].is_boolean());
+    }
+
+    #[test]
+    fn the_page_knows_what_it_gets_at_the_start_and_from_the_settings() {
+        let app = TestApp::new("shapes");
+        let settings = app.config.snapshot().settings;
+        assert_page_knows("Settings", &settings);
+        assert_page_knows("ShortcutProblems", &shortcut_problems(&app));
+        assert_page_knows(
+            "AppliedSettings",
+            &AppliedSettings {
+                settings: settings.clone(),
+                shortcuts: shortcut_problems(&app),
+            },
+        );
+        assert_page_knows(
+            "Bootstrap",
+            &Bootstrap {
+                settings,
+                tools: serde_json::Value::Null,
+                captures: Vec::new(),
+                page_size: PAGE,
+                data_dir: String::new(),
+                version: String::new(),
+                shortcuts: shortcut_problems(&app),
+            },
+        );
     }
 }

@@ -117,6 +117,23 @@ describe("playing", () => {
     expect(now()).toBe(LENGTH);
   });
 
+  it("forgets the place it was looking for when it is closed", () => {
+    const closeWhileSeeking = () => {
+      page.video.seeking = true;
+      player.seek(2000);
+      player.close();
+      page.video.seeking = false;
+    };
+    player.open(URL, LENGTH, null);
+    closeWhileSeeking();
+    player.open(URL, 5000, null);
+    page.video.send("seeked");
+    expect([now(), byId("time").textContent], "in the next recording").toEqual([0, "0:00.0 / 0:05.0"]);
+    closeWhileSeeking();
+    page.video.send("seeked");
+    expect([now(), place("--at")], "with none open, the timeline stays as it is").toEqual([0, "40%"]);
+  });
+
   it("can be silent, and says when it can't be played", () => {
     player.open(URL, LENGTH, null);
     byId("btn-mute").click();
@@ -131,6 +148,8 @@ describe("cutting", () => {
 
   it("cuts out the part between the two ends", () => {
     expect([player.canCutOut, player.canKeepOnly, player.canUndo, player.keep]).toEqual([false, false, false, []]);
+    player.undo();
+    expect(events.onEdit, "there is nothing to undo").not.toHaveBeenCalled();
     player.seek(2000);
     player.setEdge("from");
     player.seek(3000);

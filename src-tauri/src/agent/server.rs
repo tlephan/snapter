@@ -376,7 +376,7 @@ impl Drawings {
 mod tests {
     use super::*;
     use crate::library::Kind;
-    use crate::testing::TestApp;
+    use crate::testing::{assert_page_knows, TestApp};
 
     fn image(width: u32, height: u32) -> Pixels {
         Pixels::new(width, height, vec![200; (width * height * 4) as usize]).unwrap()
@@ -424,6 +424,40 @@ mod tests {
         drawings.answer(first, Ok(image(1, 1)));
         drawings.answer(99, Ok(image(1, 1)));
         assert!(for_first.recv().is_err());
+    }
+
+    #[test]
+    fn the_page_makes_one_drawing_at_a_time() {
+        let drawings = Drawings::default();
+        let (done, next) = mpsc::channel();
+        std::thread::scope(|scope| {
+            let turn = drawings.turn();
+            scope.spawn(|| {
+                let _turn = drawings.turn();
+                done.send(()).unwrap();
+            });
+            assert!(next.recv_timeout(Duration::from_millis(30)).is_err());
+            drop(turn);
+            next.recv_timeout(Duration::from_secs(20)).unwrap();
+        });
+        // One that went wrong doesn't keep the others waiting for good.
+        std::thread::scope(|scope| {
+            let failed = scope.spawn(|| {
+                let _turn = drawings.turn();
+                panic!("on purpose, for this test");
+            });
+            assert!(failed.join().is_err());
+        });
+        drop(drawings.turn());
+        assert_page_knows("DrawRequest", &Draw { request: 1, id: "" });
+    }
+
+    #[test]
+    fn an_agent_reads_the_same_errors_as_the_user() {
+        assert_eq!(
+            Refusal::from(AppError::NotFound),
+            Refusal::failed("This capture is no longer in the library")
+        );
     }
 
     #[test]

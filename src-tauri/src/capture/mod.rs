@@ -416,7 +416,7 @@ pub fn reveal_if_late(app: &AppHandle, number: usize) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testing::TestApp;
+    use crate::testing::{assert_page_knows, TestApp};
 
     #[test]
     fn a_new_request_takes_the_place_of_one_that_waits() {
@@ -533,5 +533,35 @@ mod tests {
         let copy = Some(|_: &[u8]| Ok(()));
         let (copied, result) = store_files(&app, "20261224-153001-000", &pixels, copy);
         assert!(copied && matches!(result, Err(AppError::NotFound)));
+    }
+
+    #[test]
+    fn the_page_and_rust_agree_on_what_a_capture_is() {
+        for (sent, mode) in [
+            ("area", Mode::Area),
+            ("screen", Mode::Screen),
+            ("repeat", Mode::Repeat),
+        ] {
+            assert_eq!(serde_json::from_value::<Mode>(sent.into()).unwrap(), mode);
+        }
+        let app = TestApp::new("events");
+        let pixels = Pixels::new(1, 1, vec![1, 2, 3, 255]).unwrap();
+        let (capture, _) = add(&app, pixels, "", Kind::Picture, false).unwrap();
+        assert_page_knows("CaptureInfo", &capture);
+        assert_page_knows(
+            "Captured",
+            &Captured {
+                capture,
+                open: true,
+            },
+        );
+        assert_page_knows(
+            "Stored",
+            &Stored {
+                id: String::new(),
+                copied: false,
+                error: None,
+            },
+        );
     }
 }

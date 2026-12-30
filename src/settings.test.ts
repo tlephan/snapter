@@ -134,6 +134,17 @@ describe("the dialog", () => {
     expect([shown(), document.activeElement?.id]).toEqual([["settings-panel-agents"], "tab-agents"]);
   });
 
+  it("stays where it is when its tab is clicked again, or a place between the tabs", () => {
+    make();
+    const panels = byId("settings-panels");
+    panels.scrollTop = 50;
+    byId("tab-general").click();
+    byId("settings-tabs").click();
+    expect([panels.scrollTop, byId("settings-panel-general").hidden]).toEqual([50, false]);
+    byId("tab-about").click();
+    expect([panels.scrollTop, byId("settings-panel-general").hidden], "another one starts at its top").toEqual([0, true]);
+  });
+
   it("goes through the tabs with the keys", () => {
     const tabs = ["a", "b", "c"];
     expect(tabAfter(tabs, "a", "ArrowDown")).toBe("b");
@@ -229,6 +240,18 @@ describe("recording a shortcut", () => {
     expect(paused).toHaveBeenLastCalledWith(false);
     await press({ code: "KeyX", key: "x", ctrlKey: true });
     expect(save, "no longer recording").toHaveBeenCalledTimes(1);
+  });
+
+  it("goes on when a setting is changed elsewhere, and keeps that change", async () => {
+    const it = make();
+    const button = keyButton("repeatShortcut");
+    button.click();
+    it.update({ ...settings, recordMicrophone: true });
+    expect([button.textContent, button.classList.contains("recording")]).toEqual(["Press the new keys…", true]);
+    expect(applied.mock.lastCall![0]).toMatchObject({ recordMicrophone: true });
+    await press({ code: "KeyR", key: "r", ctrlKey: true, altKey: true });
+    expect(save.mock.lastCall![0]).toMatchObject({ repeatShortcut: "Ctrl+Alt+KeyR", recordMicrophone: true });
+    expect(toggle("recordMicrophone").checked).toBe(true);
   });
 
   it("takes Print Screen when it is let go", async () => {

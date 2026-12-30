@@ -853,4 +853,17 @@ mod tests {
         std::fs::write(app.library.recording(&info.id).unwrap(), b"").unwrap();
         beyond("bytes */0");
     }
+
+    #[test]
+    fn the_window_only_shows_when_the_user_opens_the_app() {
+        use cli::Command;
+        assert!(!starts_hidden(Command::Open { minimized: false }));
+        for command in [
+            Command::Open { minimized: true },
+            Command::Capture(capture::Mode::Area),
+            Command::Record,
+        ] {
+            assert!(starts_hidden(command), "{command:?}");
+        }
+    }
 }

@@ -137,7 +137,7 @@ mod tests {
 
     use super::*;
     use crate::config::ConfigStore;
-    use crate::testing::TestApp;
+    use crate::testing::{assert_page_knows, TestApp};
 
     const NOW: i64 = 1_800_000_000_000;
     const HOUR: i64 = DAY / 24;
@@ -204,6 +204,27 @@ mod tests {
             version: Some(Version::new(1, 11, 0)),
         };
         assert_eq!(saved.last_check, expected);
+    }
+
+    #[test]
+    fn it_is_told_also_when_it_cannot_be_written_down() {
+        let it = Checked::new("update-unsaved");
+        // Nothing can take the place of a folder.
+        std::fs::create_dir(&it.app.paths.config).unwrap();
+        let known = |is_new| Some(("2.0.0".to_owned(), is_new));
+        assert_eq!(it.at(NOW, found("v2.0.0")), known(true));
+        assert_eq!(it.at(NOW + HOUR, offline()), known(false));
+        assert_eq!(it.asked.get(), 1, "and GitHub isn't asked more often");
+    }
+
+    #[test]
+    fn the_page_knows_what_an_update_is() {
+        let update = Update {
+            version: Version::new(1, 3, 0),
+            is_new: true,
+        };
+        assert_page_knows("Update", &update);
+        assert_eq!(serde_json::to_value(update).unwrap()["version"], "1.3.0");
     }
 
     #[test]

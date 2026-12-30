@@ -749,4 +749,113 @@ mod tests {
         app.library.finish_recording(&info, &first).unwrap();
         assert_eq!(app.library.list(None, 9).unwrap().len(), 1);
     }
+
+    #[test]
+    fn a_recording_starts_with_what_the_settings_and_the_bar_say() {
+        let none = Settings {
+            record_sound: false,
+            record_microphone: false,
+            record_pointer: false,
+            ..Default::default()
+        };
+        let chosen = |change: fn(&mut Settings)| {
+            let mut settings = none.clone();
+            change(&mut settings);
+            let options = options_of(&settings);
+            (options.sound, options.microphone, options.pointer)
+        };
+        assert_eq!(chosen(|s| s.record_sound = true), (true, false, false));
+        assert_eq!(chosen(|s| s.record_microphone = true), (false, true, false));
+        assert_eq!(chosen(|s| s.record_pointer = true), (false, false, true));
+        assert!(!options_of(&Settings::default()).microphone);
+
+        let mut started = Vec::new();
+        let mut session = Session::new(OPTIONS, |options, _| {
+            started.push(options);
+            Err(std::io::Error::other("not in this test"))
+        });
+        session.press(Action::Pointer);
+        session.press(Action::Microphone);
+        assert!(session.view().options.microphone);
+        session.press(Action::Microphone);
+        session.press(Action::Record);
+        drop(session);
+        let expected = Options {
+            pointer: false,
+            ..OPTIONS
+        };
+        assert_eq!(started, [expected]);
+    }
+
+    #[test]
+    fn nothing_stops_a_recording_from_being_saved() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut session = session();
+        session.press(Action::Record);
+        session.begin();
+        session.press(Action::Stop);
+        for action in [
+            Action::Record,
+            Action::Pause,
+            Action::Resume,
+            Action::Cancel,
+            Action::Discard,
+        ] {
+            session.press(action);
+        }
+        // The shortcut once more, and then the app quits.
+        for asked in [TOGGLE, END] {
+            ASKED.store(asked, Ordering::SeqCst);
+            session.tick();
+        }
+        session.end_now();
+        assert_eq!(session.view().phase, Phase::Saving);
+        assert_eq!(session.line.wished(), Wish::Stop);
+        let (finished, discarded) = Box::new(session).outcome().unwrap().unwrap();
+        assert_eq!((finished.info, discarded), (info(), false));
+    }
+
+    #[test]
+    fn a_recorder_that_crashes_is_a_problem_the_user_hears_of() {
+        let _alone = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut session = Session::new(OPTIONS, |_, _| {
+            Ok(std::thread::spawn(|| panic!("on purpose, for this test")))
+        });
+        session.press(Action::Record);
+        wait_until_done(&mut session);
+        let err = Box::new(session).outcome().err().unwrap();
+        assert_eq!(err.to_string(), "The recorder stopped.");
+    }
+
+    /// As short as one can be. Where there are no encoders, or the screen can't be seen, there is
+    /// nothing to test.
+    #[test]
+    fn a_recording_that_was_stopped_at_once_is_in_the_library() {
+        if let Err(err) = system::tests::can_record() {
+            eprintln!("not tested: {err}");
+            return;
+        }
+        let app = TestApp::new("recorded");
+        let line = Line::default();
+        line.wish(Wish::Stop);
+        let options = Options {
+            sound: false,
+            microphone: false,
+            pointer: false,
+        };
+        let area = Area {
+            rect: Rect::new(0, 0, 160, 160),
+            pixels: (160, 160),
+        };
+        let recorded = record_to_library(&app, &area, "Notes", options, &line);
+        let Finished { info, problem } = recorded.unwrap().unwrap();
+        assert_eq!(problem, None);
+        assert_eq!((info.width, info.height), area.video());
+        assert_eq!(info.title, "Notes");
+        assert!(info.duration.is_some_and(|length| length > 0));
+        let video = app.library.recording(&info.id).unwrap();
+        assert!(std::fs::metadata(video).unwrap().len() > 0);
+        assert!(app.library.read_thumb(&info.id).is_ok());
+        assert_eq!(app.library.list(None, 9).unwrap(), [info]);
+    }
 }

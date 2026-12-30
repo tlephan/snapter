@@ -119,4 +119,17 @@ mod tests {
             assert!(shown.starts_with(start), "{shown}");
         }
     }
+
+    #[test]
+    fn only_a_missing_permission_brings_the_window_to_the_front() {
+        for err in [
+            AppError::NotFound,
+            AppError::Unavailable("Another app is using the clipboard.".into()),
+            std::io::Error::other("full").into(),
+        ] {
+            assert!(!err.needs_the_user(), "{err}");
+        }
+        #[cfg(target_os = "macos")]
+        assert!(AppError::ScreenNotAllowed.needs_the_user());
+    }
 }
